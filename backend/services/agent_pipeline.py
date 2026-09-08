@@ -89,7 +89,10 @@ Please synthesize these inputs and write the final response to the user. Strictl
     
     try:
         final_response = call_gemini(SYNTHESIS_PROMPT, user_prompt, temperature=0.7, max_tokens=150)
+        if not final_response or final_response.startswith("Error") or "Error communicating with Groq API" in final_response:
+            raise ValueError(final_response)
     except Exception as e:
+        print(f"Synthesis call fallback: {e}")
         final_response = (
             f"I hear you. Feeling {emotion} can be really tough, and it's completely okay to feel this way. "
             "Let's slow things down together. Try taking a few deep breaths and focusing only on the next small step. "
