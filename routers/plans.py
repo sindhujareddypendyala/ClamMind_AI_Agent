@@ -1,9 +1,10 @@
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, HTTPException, Header, Depends
 from pydantic import BaseModel
 from typing import Optional, List
 import database.db_manager as db
 import json
 from agents.wellness_planner_agent import generate_personalized_plan, DESCRIPTIONS
+from utils.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -18,14 +19,7 @@ class PlanUpdateSchema(BaseModel):
     tasks: List[TaskSchema]
 
 @router.get("")
-def get_plans(x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        return []
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        return []
-        
+def get_plans(user_id: int = Depends(get_current_user_id)):
     plans = db.get_wellness_plans(user_id)
     for plan in plans:
         if isinstance(plan.get('tasks_json'), str):
@@ -38,14 +32,7 @@ def get_plans(x_user_id: Optional[str] = Header(None)):
     return plans
 
 @router.post("")
-def generate_plan(data: PlanCreateSchema, x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing.")
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id.")
-        
+def generate_plan(data: PlanCreateSchema, user_id: int = Depends(get_current_user_id)):
     plan_id = generate_personalized_plan(user_id, data.plan_type)
     return {
         "status": "success",
@@ -54,14 +41,7 @@ def generate_plan(data: PlanCreateSchema, x_user_id: Optional[str] = Header(None
     }
 
 @router.put("/{id}")
-def update_plan(id: int, data: PlanUpdateSchema, x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing.")
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id.")
-
+def update_plan(id: int, data: PlanUpdateSchema, user_id: int = Depends(get_current_user_id)):
     # Retrieve existing plan to check ownership
     conn = db.get_db_connection()
     plan = conn.execute("SELECT * FROM wellness_plans WHERE id = ?", (id,)).fetchone()
@@ -92,14 +72,7 @@ def update_plan(id: int, data: PlanUpdateSchema, x_user_id: Optional[str] = Head
     }
 
 @router.delete("/{id}")
-def delete_plan(id: int, x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing.")
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id.")
-
+def delete_plan(id: int, user_id: int = Depends(get_current_user_id)):
     # Check ownership
     conn = db.get_db_connection()
     plan = conn.execute("SELECT * FROM wellness_plans WHERE id = ?", (id,)).fetchone()
@@ -122,13 +95,7 @@ class PersonalizedPlanRequestSchema(BaseModel):
     challenge: str
 
 @router.post("/generate_personalized")
-def generate_personalized_plan_endpoint(data: PersonalizedPlanRequestSchema, x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing.")
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id.")
+def generate_personalized_plan_endpoint(data: PersonalizedPlanRequestSchema, user_id: int = Depends(get_current_user_id)):
 
     # Fetch mood logs for context
     logs = db.get_mood_logs(user_id, days=7)

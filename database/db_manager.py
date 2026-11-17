@@ -21,9 +21,21 @@ def init_db():
         name TEXT NOT NULL,
         age INTEGER,
         occupation TEXT,
+        session_token TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """)
+
+    # Attempt to add session_token column for existing DBs
+    try:
+        cursor.execute("ALTER TABLE users ADD COLUMN session_token TEXT")
+    except sqlite3.OperationalError:
+        pass
+
+    import secrets
+    unseeded = cursor.execute("SELECT id FROM users WHERE session_token IS NULL").fetchall()
+    for row in unseeded:
+        cursor.execute("UPDATE users SET session_token = ? WHERE id = ?", (secrets.token_hex(24), row['id']))
 
     # Create Conversations Table
     cursor.execute("""
@@ -145,12 +157,23 @@ def get_user_by_id(user_id):
     conn.close()
     return dict(user) if user else None
 
-def create_user(name, age, occupation):
+def get_user_by_token(token):
+    if not token:
+        return None
+    conn = get_db_connection()
+    user = conn.execute("SELECT * FROM users WHERE session_token = ?", (token,)).fetchone()
+    conn.close()
+    return dict(user) if user else None
+
+def create_user(name, age, occupation, session_token=None):
+    import secrets
+    if not session_token:
+        session_token = secrets.token_hex(24)
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO users (name, age, occupation) VALUES (?, ?, ?)",
-        (name, age, occupation)
+        "INSERT INTO users (name, age, occupation, session_token) VALUES (?, ?, ?, ?)",
+        (name, age, occupation, session_token)
     )
     user_id = cursor.lastrowid
     conn.commit()
@@ -168,8 +191,17 @@ def update_user(user_id, name, age, occupation):
 
 def delete_user_profile(user_id):
     conn = get_db_connection()
-    # Enable foreign key cascade delete
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("""
+        DELETE FROM conversation_states WHERE conversation_id IN (
+            SELECT id FROM conversations WHERE user_id = ?
+        )
+    """, (user_id,))
+    conn.execute("DELETE FROM favorites WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM wellness_plans WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM mood_logs WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)", (user_id,))
+    conn.execute("DELETE FROM conversations WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     conn.commit()
     conn.close()

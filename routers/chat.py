@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query, Header, Depends
+from fastapi import APIRouter, HTTPException, Query, Header, Depends, Request
 from pydantic import BaseModel
 from typing import Optional, List
 import database.db_manager as db
 from services.agent_pipeline import run_agent_pipeline
+from utils.limiter import limiter
 
 router = APIRouter()
 
@@ -16,13 +17,7 @@ class MessageCreateSchema(BaseModel):
     conversation_id: int
     message: str
 
-def get_current_user_id(x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing. Please onboard first.")
-    try:
-        return int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id value.")
+from utils.auth import get_current_user_id
 
 @router.get("/conversations")
 def get_conversations(user_id: int = Depends(get_current_user_id)):
@@ -102,7 +97,8 @@ def get_messages(conversation_id: int = Query(..., alias="conversation_id"), use
     return db.get_conversation_messages(conversation_id)
 
 @router.post("/message")
-def send_message(data: MessageCreateSchema, user_id: int = Depends(get_current_user_id)):
+@limiter.limit("30/minute")
+def send_message(request: Request, data: MessageCreateSchema, user_id: int = Depends(get_current_user_id)):
     conv = db.get_conversation(data.conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")

@@ -1,8 +1,9 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import os
 import services.voice_service as voice_service
+from utils.limiter import limiter
 
 router = APIRouter()
 
@@ -12,7 +13,8 @@ class TTSSchema(BaseModel):
 processed_recordings = {}
 
 @router.post("/transcribe")
-async def transcribe_audio_endpoint(file: UploadFile = File(...)):
+@limiter.limit("10/minute")
+async def transcribe_audio_endpoint(request: Request, file: UploadFile = File(...)):
     filename = file.filename
     if filename and filename in processed_recordings:
         return {"status": "success", "transcript": processed_recordings[filename]}

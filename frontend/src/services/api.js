@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_URL || '/api',
   headers: {
     'Content-Type': 'application/json',
   },
@@ -10,8 +10,13 @@ const api = axios.create({
 api.interceptors.request.use(config => {
   try {
     const user = JSON.parse(localStorage.getItem('calmmind_user') || 'null');
-    if (user && user.id) {
-      config.headers['X-User-Id'] = String(user.id);
+    if (user) {
+      if (user.id) {
+        config.headers['X-User-Id'] = String(user.id);
+      }
+      if (user.session_token) {
+        config.headers['X-Session-Token'] = String(user.session_token);
+      }
     }
   } catch (e) {
     console.error('Error loading user header:', e);
@@ -23,6 +28,8 @@ export const authAPI = {
   getProfile: () => api.get('/auth/profile').then(res => res.data),
   saveProfile: (data) => api.post('/auth/profile', data).then(res => res.data),
   deleteProfile: (userId) => api.delete(`/auth/profile/${userId}`).then(res => res.data),
+  deleteMyData: () => api.delete('/auth/my-data').then(res => res.data),
+  getPrivacyNotice: () => api.get('/auth/privacy-notice').then(res => res.data),
   exportData: (userId) => api.get(`/auth/export/${userId}`).then(res => res.data),
 };
 

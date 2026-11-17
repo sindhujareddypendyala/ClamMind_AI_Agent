@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query, Header
+from fastapi import APIRouter, HTTPException, Query, Header, Depends
 from pydantic import BaseModel
 from typing import Optional, List
 import database.db_manager as db
 from agents.mood_prediction_agent import analyze_mood_trends
+from utils.auth import get_current_user_id
 
 router = APIRouter()
 
@@ -16,14 +17,7 @@ class MoodLogSchema(BaseModel):
     notes: Optional[str] = ""
 
 @router.post("/log")
-def log_mood(data: MoodLogSchema, x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing.")
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id.")
-        
+def log_mood(data: MoodLogSchema, user_id: int = Depends(get_current_user_id)):
     log_id = db.log_mood(
         user_id=user_id,
         mood=data.mood,
@@ -42,15 +36,8 @@ def log_mood(data: MoodLogSchema, x_user_id: Optional[str] = Header(None)):
     }
 
 @router.get("/logs")
-def get_mood_logs(days: int = 30, x_user_id: Optional[str] = Header(None)):
+def get_mood_logs(days: int = 30, user_id: int = Depends(get_current_user_id)):
     import datetime
-    if not x_user_id:
-        return {"logs": [], "analytics": {}}
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        return {"logs": [], "analytics": {}}
-        
     # Fetch a larger history (up to 100 entries) to compute daily/weekly/monthly trends accurately
     all_logs = db.get_mood_logs(user_id, days=100)
     
@@ -251,13 +238,14 @@ def get_mood_logs(days: int = 30, x_user_id: Optional[str] = Header(None)):
         # Sleep Insight
         low_sleep_count = sum(1 for l in all_logs[-7:] if l.get('sleep_hours') and l.get('sleep_hours') < 6.0)
         
-        # Count conversation sleep mentions
+        # Count conversation sleep mentions for this user
         conn = db.get_db_connection()
         sleep_convs = conn.execute("""
-            SELECT COUNT(DISTINCT conversation_id) as count 
-            FROM messages 
-            WHERE content LIKE '%sleep%' OR content LIKE '%insomnia%' OR content LIKE '%tired%' OR content LIKE '%wake up%'
-        """).fetchone()
+            SELECT COUNT(DISTINCT m.conversation_id) as count 
+            FROM messages m
+            JOIN conversations c ON m.conversation_id = c.id
+            WHERE c.user_id = ? AND (m.content LIKE '%sleep%' OR m.content LIKE '%insomnia%' OR m.content LIKE '%tired%' OR m.content LIKE '%wake up%')
+        """, (user_id,)).fetchone()
         sleep_count = sleep_convs['count'] if sleep_convs else 0
         conn.close()
         
@@ -327,13 +315,6 @@ def get_mood_logs(days: int = 30, x_user_id: Optional[str] = Header(None)):
     }
 
 @router.get("/predict")
-def predict_mood(days: int = 30, x_user_id: Optional[str] = Header(None)):
-    if not x_user_id:
-        raise HTTPException(status_code=401, detail="X-User-Id header missing.")
-    try:
-        user_id = int(x_user_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid X-User-Id.")
-    
+def predict_mood(days: int = 30, user_id: int = Depends(get_current_user_id)):
     result = analyze_mood_trends(user_id, days=days)
     return result

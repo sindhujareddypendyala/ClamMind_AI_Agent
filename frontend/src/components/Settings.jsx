@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { 
-  User, ShieldAlert, AlertTriangle, Save, Loader2, Check 
+  User, ShieldAlert, AlertTriangle, Save, Loader2, Check, Shield 
 } from 'lucide-react';
 import { authAPI } from '../services/api';
 
@@ -50,7 +50,11 @@ export default function Settings({ user, setUser, onLogout }) {
     if (window.confirm(confirmText)) {
       setDeleting(true);
       try {
-        await authAPI.deleteProfile(user.id);
+        try {
+          await authAPI.deleteMyData();
+        } catch {
+          await authAPI.deleteProfile(user.id);
+        }
         alert('Your profile and all associated data have been permanently deleted.');
         onLogout(); // Clean up app states
       } catch (err) {
@@ -127,6 +131,17 @@ export default function Settings({ user, setUser, onLogout }) {
             Save Changes
           </button>
         </form>
+      </div>
+
+      {/* Privacy Notice & Data Rights */}
+      <div className="bg-emerald-50/40 border border-emerald-200/60 rounded-3xl p-6 space-y-3">
+        <h3 className="text-sm font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-2">
+          <Shield size={16} /> Privacy & Data Rights
+        </h3>
+        <p className="text-xs text-gray-600 leading-relaxed">
+          CalmMind AI stores your nickname, age, check-in mood logs, and chat reflections strictly to personalize supportive wellness conversations.
+          We never sell personal data or retain clinical records. Your session is protected by cryptographic tokens, and you retain the absolute right to purge all data at any moment.
+        </p>
       </div>
 
       {/* Danger Zone */}
