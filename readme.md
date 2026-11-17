@@ -1,253 +1,237 @@
 # 🌿 CalmMind AI – Agentic Mental Wellness Companion
 
-## 📖 Overview
+[![CI Tests](https://github.com/sindhujareddypendyala/ClamMind_AI_Agent/actions/workflows/test.yml/badge.svg)](https://github.com/sindhujareddypendyala/ClamMind_AI_Agent/actions/workflows/test.yml)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-009688.svg?logo=fastapi)](https://fastapi.tiangolo.com)
+[![React](https://img.shields.io/badge/React-18.0+-61DAFB.svg?logo=react)](https://react.dev)
+[![Groq](https://img.shields.io/badge/Groq-Llama_3.1-F55036.svg)](https://groq.com)
 
-CalmMind AI is an Agentic AI-powered Mental Wellness Companion designed to provide personalized emotional support, wellness guidance, mood insights, and interactive conversations.
-
-The platform leverages a multi-agent architecture, conversation memory, mood analytics, wellness planning, voice interaction, and Groq-powered LLM responses to create a supportive and human-like mental wellness experience.
-
----
-
-## ✨ Features
-
-### 💬 AI Wellness Companion
-
-* Natural conversational AI
-* Personalized emotional support
-* Context-aware responses
-* Conversation memory
-
-### 🧠 Multi-Agent Architecture
-
-* Domain Guard Agent
-* Emotion Detection Agent
-* Memory Agent
-* Therapist Agent
-* Recommendation Agent
-* Mood Prediction Agent
-* Response Synthesis Agent
-
-### 📈 Mood Tracker
-
-* Automatic mood detection from conversations
-* Mood history visualization
-* Wellness score tracking
-* Daily, weekly, and monthly mood trends
-
-### 📋 Wellness Planner
-
-* Personalized wellness plans
-* Stress recovery plans
-* Sleep improvement plans
-* Confidence-building plans
-* Burnout recovery plans
-
-### 🧘 Wellness Exercises
-
-* Guided breathing exercises
-* Grounding exercises
-* Relaxation techniques
-* Mindfulness activities
-
-### 🎤 Voice Assistant
-
-* Voice recording
-* Speech-to-text transcription
-* AI-generated responses
-
-### ⭐ Favorites
-
-* Save helpful responses
-* Save wellness exercises
-* Quick access to important guidance
-
-### 🕒 Chat History
-
-* Conversation history
-* Session management
-* Personalized context retention
+**CalmMind AI** is a production-ready, agentic mental wellness companion built with a React + Tailwind CSS frontend and a resilient FastAPI backend. It features a multi-agent therapeutic reasoning pipeline, dual-layer crisis safety intervention, anonymous per-user session isolation, and personalized CBT-grounded wellness support.
 
 ---
 
-## 🏗️ System Architecture
+## 🚨 Critical Crisis & Medical Safety
+
+> [!IMPORTANT]
+> **CalmMind AI is NOT a clinical healthcare provider, medical device, or suicide prevention hotline.**
+> The AI therapist agent is constrained to never diagnose, prescribe medication, or give clinical instructions. If you or someone you know is in distress, immediate professional help is available 24/7.
+
+### Verified Emergency Helplines
+| Region | Helpline | Contact Number / Link | Availability |
+| :--- | :--- | :--- | :--- |
+| **India (Tele-MANAS)** | National Mental Health Hotline | **14416** or **1800-891-4416** | 24/7, Toll-Free, Multi-lingual |
+| **India (Emergency)** | National Emergency Services | **112** | 24/7, Toll-Free |
+| **India (Kiran)** | Social Justice Helpline | **1800-599-0019** | 24/7, Toll-Free |
+| **India (Vandrevala Foundation)** | Mental Health Crisis | **+91 9999 666 555** | 24/7 WhatsApp & Calling |
+| **International** | Global Helpline Directory | [findahelpline.com](https://findahelpline.com) | Free, confidential worldwide |
+
+---
+
+## 🧠 Multi-Agent Architecture
+
+Every user interaction traverses a sequential, resilient multi-agent pipeline:
 
 ```text
-User
- ↓
-Domain Guard Agent
- ↓
-Emotion Detection Agent
- ↓
-Memory Agent
- ↓
-Mood Prediction Agent
- ↓
-Recommendation Agent
- ↓
-Therapist Agent
- ↓
-Groq LLM (Llama 3.1)
- ↓
-Response Synthesis
- ↓
-Personalized Wellness Response
+User Message
+     │
+     ▼
+[Step 0] Crisis Intervention Agent (Dual-layer deterministic regex + LLM risk classifier)
+     ├── Elevated/Acute Risk ──► Direct Crisis Intervention (Verified Helplines, Bypasses Domain Guard)
+     │
+     ▼ [Standard Wellness Flow]
+[Step 1] Domain Guard Agent (Blocks non-wellness topics with prompt injection protection)
+     │
+     ▼
+[Step 2] Emotion Detection Agent (Classifies dominant emotional state)
+     │
+     ▼
+[Step 3] Context Memory Agent (Retrieves short & long-term conversation history)
+     │
+     ▼
+[Step 4] Therapist Agent (CBT active listening and grounding guidance)
+     │
+     ▼
+[Step 5] Mood History Agent (User-scoped longitudinal wellness scoring)
+     │
+     ▼
+[Step 6] Recommendation Agent (Contextual breathing, grounding, and habits)
+     │
+     ▼
+[Step 7] Response Synthesis Agent (Synthesizes warm, non-judgmental response)
+     │
+     ▼
+Assistant Response + Automatic Mood Score Logging
 ```
 
 ---
 
-## 🛠️ Tech Stack
+## 🔒 Privacy & Security Features
 
-### Frontend
-
-* React
-* Tailwind CSS
-* Framer Motion
-* Axios
-
-### Backend
-
-* Python
-* FastAPI
-
-### AI & ML
-
-* Groq API
-* Llama 3.1
-* Emotion Detection
-* Recommendation Engine
-* Agentic AI Workflow
-
-### Database
-
-* SQLite
-
-### Other Tools
-
-* Speech Recognition
-* Text-to-Speech
-* Chart Analytics
+- **Anonymous Session Isolation:** Each client is issued a secure cryptographic session token (`X-Session-Token`) along with an ID (`X-User-Id`). All queries across conversations, messages, mood trends, wellness plans, and favorites are strictly scoped to the authenticated user.
+- **BOLA / IDOR Defense:** Endpoint authorization ensures User A can never inspect, modify, export, or delete User B's profile or private records.
+- **Data Rights & Purge Endpoint:** Users retain absolute rights to export their stored data or execute a permanent cascading purge (`DELETE /api/auth/my-data`).
+- **Prompt Injection Defense:** User text is strictly isolated inside `<user_input>` XML tags with explicit negative instructions preventing model role-overrides.
+- **Rate Limiting:** Integrated with SlowAPI rate limiters (`30 req/min` on chat, `10 req/min` on voice) to prevent abuse and denial-of-service.
+- **CORS Whitelisting:** Dynamic origin verification via `ALLOWED_ORIGINS` environment variable.
 
 ---
 
-## 📂 Project Structure
+## 🛠️ Project Structure & Entry Points
+
+> [!NOTE]
+> The canonical backend entry point is `main.py` at the repository root. Legacy Streamlit files (`app.py`, `views/`) are retained strictly for backward evaluation.
 
 ```text
-CalmMind_AI/
-
-frontend/
-│
-├── src/
-│   ├── components/
-│   ├── pages/
-│   ├── services/
-│   └── App.jsx
-│
-└── package.json
-
-backend/
-│
-├── agents/
-├── services/
+ClamMind_Agent_GenAI/
+├── .github/
+│   └── workflows/
+│       └── test.yml          # GitHub Actions CI workflow
+├── agents/                   # Core pipeline agents
+│   ├── crisis_detector.py    # Dual-layer crisis safety agent
+│   ├── domain_guard.py       # Topic guard and injection shield
+│   ├── emotion_detector.py   # Emotion classification
+│   ├── knowledge_agent.py    # Mental health knowledge base retriever
+│   ├── memory_manager.py     # Conversation memory recall
+│   ├── mood_prediction_agent.py # Longitudinal analytics
+│   ├── recommendation_agent.py # Breathing & grounding exercises
+│   ├── state_tracker_agent.py # Dialogue turn tracker
+│   ├── therapist_agent.py    # Empathetic CBT guidance
+│   └── wellness_planner_agent.py # Micro-goal plan generator
+├── config/
+│   └── crisis_config.py      # Verified hotlines and multi-lingual patterns
 ├── database/
-├── prompts/
+│   └── db_manager.py         # SQLite manager with migrations & cascade deletes
 ├── knowledge_base/
-├── main.py
-└── requirements.txt
+│   └── mental_health.json    # Structured wellness knowledge base
+├── prompts/
+│   └── templates.py          # Centralized prompts with clinical boundaries
+├── routers/                  # Scoped FastAPI API endpoints
+│   ├── auth.py               # Session auth, profile, export & purge
+│   ├── chat.py               # Conversations & messages with rate limiting
+│   ├── favorites.py          # Bookmarked responses & exercises
+│   ├── mood.py               # Check-in logs & chronological trend charts
+│   ├── plans.py              # Personalized wellness plans
+│   └── voice.py              # Audio transcription & TTS with size validation
+├── services/
+│   ├── agent_pipeline.py     # Resilient multi-agent orchestrator
+│   ├── gemini_service.py     # Groq Llama 3.1 client with backoff retry
+│   └── voice_service.py      # Speech-to-text with concurrency UUID isolation
+├── tests/                    # Comprehensive Pytest test suite (21 tests)
+│   ├── test_crisis_detection.py
+│   ├── test_pipeline_flow.py
+│   ├── test_privacy_security.py
+│   └── test_validation_resilience.py
+├── utils/
+│   ├── auth.py               # Session token & identity dependency
+│   ├── helpers.py            # Text cleaning utilities
+│   └── limiter.py            # SlowAPI rate limiter
+├── frontend/                 # React + Tailwind CSS client
+│   ├── src/
+│   │   ├── components/       # ChatArea, MoodTracker, Planner, Settings, etc.
+│   │   ├── services/api.js   # Axios client with session header interceptor
+│   │   └── App.jsx           # Active conversation persistence & state management
+│   ├── vercel.json           # Vercel proxy rewrite configuration
+│   └── vite.config.js        # Vite dev server proxy
+├── main.py                   # FastAPI production server
+├── requirements.txt          # Python dependencies
+└── .env.example              # Environment variables template
 ```
 
 ---
 
-### Installation
+## 🚀 Quickstart & Local Setup
 
+### 1. Prerequisites
+- Python 3.10+
+- Node.js 18+ and npm
+- A free Groq Cloud API Key ([console.groq.com](https://console.groq.com))
 
----
-
-### Backend Setup
-
+### 2. Backend Setup
 ```bash
-cd backend
+# Clone the repository
+git clone https://github.com/sindhujareddypendyala/ClamMind_AI_Agent.git
+cd ClamMind_AI_Agent
 
+# Create and activate virtual environment
 python -m venv venv
-
+# On Windows:
 venv\Scripts\activate
+# On Linux/macOS:
+source venv/bin/activate
 
+# Install dependencies
 pip install -r requirements.txt
+
+# Configure environment variables
+copy .env.example .env
+# Edit .env and supply your GROQ_API_KEY
+
+# Run FastAPI backend
+uvicorn main:app --reload --port 8000
 ```
 
-Create a `.env` file:
-
-```env
-GROQ_API_KEY=YOUR_GROQ_API_KEY
-```
-
-Run Backend:
-
-```bash
-uvicorn main:app --reload
-```
-
----
-
-### Frontend Setup
-
+### 3. Frontend Setup
 ```bash
 cd frontend
 
+# Install Node dependencies
 npm install
 
+# Start Vite development server
 npm run dev
+# Frontend runs at http://localhost:3000
 ```
 
 ---
 
-## 🔑 Environment Variables
+## 🧪 Running the Test Suite
 
-```env
-GROQ_API_KEY=YOUR_GROQ_API_KEY
+The test suite runs with `pytest` and mocks external Groq API calls to ensure lightning-fast, zero-cost execution in CI and local environments:
+
+```bash
+# Run all 21 unit & integration tests
+pytest -v
+
+# Run a specific test suite
+pytest tests/test_crisis_detection.py -v
+pytest tests/test_privacy_security.py -v
+pytest tests/test_validation_resilience.py -v
+pytest tests/test_pipeline_flow.py -v
 ```
 
 ---
 
-## 🎯 Key Objectives
+## 🌐 Deployment Architecture & Persistent Storage
 
-* Promote emotional wellbeing
-* Provide personalized wellness guidance
-* Encourage self-reflection
-* Deliver context-aware support
-* Track emotional patterns over time
+- **Frontend Host:** Deployed on **Vercel** (`https://clammind-ai-agent.vercel.app`), proxying `/api/*` to the backend.
+- **Backend Host:** Deployed on **Render** (`https://clammind-ai-agent.onrender.com`).
 
----
-
-## 🔒 Disclaimer
-
-CalmMind AI is designed for wellness support and self-reflection.
-
-It is **not a substitute for professional medical advice, diagnosis, or treatment**.
-
-If you are experiencing a mental health crisis, please seek help from a qualified healthcare professional or emergency service.
+> [!WARNING]
+> **Ephemeral Filesystem Notice (Render Free Tier):**
+> On free Render instances, local container storage is ephemeral. Container restarts or inactivity spin-downs will recreate a blank SQLite file. For persistent production storage, consider either:
+> 1. Attaching a **Render Persistent Disk** mounted at `/data` and setting `DATABASE_PATH=/data/calmmind.db`.
+> 2. Switching `database/db_manager.py` to a managed cloud database such as **Supabase (PostgreSQL)**, **Neon**, or **Turso (libSQL)**.
 
 ---
 
-## 👩‍💻 Developer
+## 📋 Environment Variables Reference
 
-**Sindhuja Reddy Pendyala**
-
-B.Tech Data Science Student
-
-Aspiring AI/ML Engineer
-
-Built as part of a GenAI Internship Project.
+| Variable | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `GROQ_API_KEY` | **Yes** | — | Groq Cloud API key for Llama 3.1 inference |
+| `ALLOWED_ORIGINS` | No | `http://localhost:3000,http://localhost:5173,https://clammind-ai-agent.vercel.app` | Comma-separated list of allowed CORS origins |
+| `DATABASE_PATH` | No | `calmmind.db` | Absolute or relative path to the SQLite database file |
 
 ---
 
-## 🌟 Future Enhancements
+## ⚠️ Known Limitations & Future Work
 
-* Advanced RAG-based wellness knowledge system
-* Personalized AI Therapist
-* Multi-language support
-* Mobile application
-* Advanced mood forecasting
-* Community wellness features
+1. **Audio Transcription Language:** Google Web Speech API used by `speech_recognition` defaults to English. Transliterated Indian languages (Hinglish, Telugu) in voice audio require integration with a multi-lingual model like Whisper.
+2. **Ephemeral Disk on Free-Tier:** As noted above, SQLite on serverless/ephemeral hosts resets on cold restarts unless connected to persistent storage.
+3. **Medical Boundaries:** CalmMind AI is an emotional wellness companion and should never replace human clinical therapy.
 
 ---
 
+## 👩‍💻 Author
+
+**Sindhuja Reddy Pendyala**  
+*B.Tech Data Science | Aspiring AI/ML Engineer*
