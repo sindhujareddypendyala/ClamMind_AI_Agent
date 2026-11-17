@@ -12,3 +12,6 @@ groq
 slowapi
 pytest
 httpx
+passlib[bcrypt]
+bcrypt
+python-jose[cryptography]

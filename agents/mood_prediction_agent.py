@@ -8,6 +8,8 @@ def get_mood_pipeline_context(user_id):
     """
     Retrieves a simple text summary of mood logs to feed into the chat agent pipeline.
     """
+    if not user_id:
+        return "Mood History: User has not logged any mood entries yet."
     logs = db.get_mood_logs(user_id, days=14)
     if not logs:
         return "Mood History: User has not logged any mood entries yet."

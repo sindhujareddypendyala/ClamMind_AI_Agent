@@ -11,7 +11,7 @@ def get_recommendations(user_id: int, emotion: str):
     kb_guidance = get_wellness_guidance(emotion)
     
     # Fetch mood logs history
-    mood_logs = db.get_mood_logs(user_id, days=7)
+    mood_logs = db.get_mood_logs(user_id, days=7) if user_id else []
     recent_stress_levels = [log['stress_level'] for log in mood_logs]
     recent_anxiety_levels = [log['anxiety_level'] for log in mood_logs]
     

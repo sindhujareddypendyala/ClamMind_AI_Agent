@@ -26,9 +26,26 @@ def init_db():
     )
     """)
 
-    # Attempt to add session_token column for existing DBs
+    # Attempt to add session_token and auth columns for existing DBs
+    auth_columns = [
+        ("session_token", "TEXT"),
+        ("email", "TEXT"),
+        ("password_hash", "TEXT"),
+        ("role", "TEXT DEFAULT 'user'"),
+        ("is_verified", "INTEGER DEFAULT 0"),
+        ("verification_token", "TEXT"),
+        ("reset_token", "TEXT"),
+        ("reset_token_expires", "TIMESTAMP")
+    ]
+    for col_name, col_type in auth_columns:
+        try:
+            cursor.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}")
+        except sqlite3.OperationalError:
+            pass
+
+    # Unique index on email
     try:
-        cursor.execute("ALTER TABLE users ADD COLUMN session_token TEXT")
+        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)")
     except sqlite3.OperationalError:
         pass
 
@@ -141,6 +158,19 @@ def init_db():
     )
     """)
 
+    # Create Refresh Tokens Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS refresh_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        token TEXT UNIQUE NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        revoked INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -202,6 +232,7 @@ def delete_user_profile(user_id):
     conn.execute("DELETE FROM mood_logs WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)", (user_id,))
     conn.execute("DELETE FROM conversations WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     conn.commit()
     conn.close()
@@ -442,3 +473,123 @@ def save_conversation_state(conversation_id, current_topic, current_emotion, con
         """, (conversation_id, current_topic, current_emotion, conversation_stage))
     conn.commit()
     conn.close()
+
+# Authentication & Account Operations
+def get_user_by_email(email: str):
+    if not email:
+        return None
+    conn = get_db_connection()
+    user = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
+    conn.close()
+    return dict(user) if user else None
+
+def create_auth_user(email: str, password_hash: str, name: str = "", age: int = 20, occupation: str = "", role: str = "user", verification_token: str = None):
+    import secrets
+    session_token = secrets.token_hex(24)
+    display_name = name.strip() if name and name.strip() else email.split("@")[0]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO users (email, password_hash, name, age, occupation, role, session_token, verification_token, is_verified)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+    """, (email.strip().lower(), password_hash, display_name, age, occupation.strip() if occupation else "", role, session_token, verification_token))
+    user_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return user_id
+
+def update_user_password(user_id: int, password_hash: str):
+    conn = get_db_connection()
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+    conn.commit()
+    conn.close()
+
+def store_refresh_token(user_id: int, token: str, expires_at):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    exp_str = expires_at.isoformat() if hasattr(expires_at, 'isoformat') else str(expires_at)
+    cursor.execute("""
+        INSERT INTO refresh_tokens (user_id, token, expires_at)
+        VALUES (?, ?, ?)
+    """, (user_id, token, exp_str))
+    conn.commit()
+    conn.close()
+
+def get_valid_refresh_token(token: str):
+    if not token:
+        return None
+    conn = get_db_connection()
+    row = conn.execute("""
+        SELECT * FROM refresh_tokens 
+        WHERE token = ? AND revoked = 0 AND expires_at > CURRENT_TIMESTAMP
+    """, (token,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+def revoke_refresh_token(token: str):
+    conn = get_db_connection()
+    conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE token = ?", (token,))
+    conn.commit()
+    conn.close()
+
+def revoke_all_user_refresh_tokens(user_id: int):
+    conn = get_db_connection()
+    conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+def set_reset_token(user_id: int, reset_token: str, expires_at):
+    conn = get_db_connection()
+    exp_str = expires_at.isoformat() if hasattr(expires_at, 'isoformat') else str(expires_at)
+    conn.execute("""
+        UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?
+    """, (reset_token, exp_str, user_id))
+    conn.commit()
+    conn.close()
+
+def get_user_by_reset_token(reset_token: str):
+    if not reset_token:
+        return None
+    conn = get_db_connection()
+    user = conn.execute("""
+        SELECT * FROM users WHERE reset_token = ? AND reset_token_expires > CURRENT_TIMESTAMP
+    """, (reset_token,)).fetchone()
+    conn.close()
+    return dict(user) if user else None
+
+def clear_reset_token(user_id: int):
+    conn = get_db_connection()
+    conn.execute("UPDATE users SET reset_token = NULL, reset_token_expires = NULL WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+def verify_user_email(token: str) -> bool:
+    if not token:
+        return False
+    conn = get_db_connection()
+    user = conn.execute("SELECT id FROM users WHERE verification_token = ?", (token,)).fetchone()
+    if user:
+        conn.execute("UPDATE users SET is_verified = 1, verification_token = NULL WHERE id = ?", (user['id'],))
+        conn.commit()
+        conn.close()
+        return True
+    conn.close()
+    return False
+
+def import_guest_messages_to_conversation(user_id: int, guest_messages: list, title: str = None) -> int:
+    if not guest_messages:
+        return None
+    if not title:
+        title = "Imported Guest Session"
+    conv_id = create_conversation(user_id, title)
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    for msg in guest_messages:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        if content:
+            cursor.execute("INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)", (conv_id, role, content))
+    conn.commit()
+    conn.close()
+    return conv_id
+
