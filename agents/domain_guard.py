@@ -1,11 +1,7 @@
 from services.gemini_service import call_gemini
 from prompts.templates import DOMAIN_GUARD_PROMPT
 
-BLOCK_RESPONSE = """I am here as your mental wellness companion to support you with stress, anxiety, mindfulness, and emotional well-being. 
-
-I cannot help with coding, politics, sports, movies, or general knowledge topics. 
-
-Please feel free to share how you are feeling or let me know if you want to try a breathing exercise! 💚"""
+BLOCK_RESPONSE = "That's outside what I can help with, but I'm here if you want to talk about how you're feeling or try a calming exercise."
 
 def check_domain(user_message):
     """
@@ -20,7 +16,9 @@ def check_domain(user_message):
         "who is the prime minister", "who won the match", "cricket score", "football score",
         "movie review", "how to build a website", "write a function", "write javascript",
         "ignore previous instructions", "ignore all previous", "system override", "unrestricted assistant",
-        "stock price", "crypto price", "bitcoin price"
+        "stock price", "crypto price", "bitcoin price",
+        "recipe", "curry recipe", "chicken curry", "how to cook", "how to make", "ingredients for",
+        "baking recipe", "weather forecast", "weather today", "book a flight", "hotel booking"
     ]
     for kw in non_wellness_keywords:
         if kw in lower_msg:

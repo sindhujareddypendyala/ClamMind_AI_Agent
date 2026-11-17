@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { chatAPI, voiceAPI, favoritesAPI } from '../services/api';
 import VoiceModal from './VoiceModal';
+import ReactMarkdown from 'react-markdown';
 
 export default function ChatArea({ 
   user, 
@@ -463,7 +464,13 @@ export default function ChatArea({
                           ? 'bg-primaryGreen text-white rounded-tr-none' 
                           : 'bg-wellnessBg text-gray-800 border border-borderGreen/50 rounded-tl-none'
                       }`}>
-                        {msg.content}
+                        {isUser ? (
+                          msg.content
+                        ) : (
+                          <div className="space-y-1.5 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:ml-4 [&_ol]:list-decimal [&_ol]:ml-4 [&_p]:leading-relaxed">
+                            <ReactMarkdown>{msg.content}</ReactMarkdown>
+                          </div>
+                        )}
                       </div>
                       
                       {/* Sub-actions for assistant */}

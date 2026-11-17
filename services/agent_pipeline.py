@@ -67,11 +67,20 @@ def generate_personalized_fallback(user_id, user_message, emotion, recs):
             f"What is one small thing you can pause or set aside for now so you can catch your breath?"
         )
         
-    # Default warm fallback
+    # For unrecognized or off-topic messages without emotional/wellness context, redirect cleanly
+    from agents.domain_guard import BLOCK_RESPONSE
+    wellness_indicators = [
+        "feel", "feeling", "anxious", "anxiety", "stress", "stressed", "sad", "sadness", 
+        "tired", "burnout", "overwhelmed", "sleep", "mind", "breath", "meditat", "calm", 
+        "worry", "panic", "depress", "lonely", "scared", "nervous", "help", "support", "talk"
+    ]
+    if not any(w in msg_lower for w in wellness_indicators):
+        return BLOCK_RESPONSE
+
+    # For general wellness check-ins
     return (
-        f"I hear you{name_str}. Thank you for sharing how you're feeling today. "
-        f"Whatever you're going through, taking it one moment at a time is enough. "
-        f"If you'd like, we can try a gentle {recs['breathing_exercise']} breathing exercise together or explore a quick wellness activity. "
+        f"I'm here with you{name_str}. Taking things one gentle step at a time can help calm your thoughts. "
+        f"If you'd like, we can try a gentle {recs['breathing_exercise']} breathing exercise together. "
         f"How can I best support you right now?"
     )
 

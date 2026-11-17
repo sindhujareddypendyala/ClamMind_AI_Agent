@@ -81,3 +81,20 @@ def test_domain_guard_prompt_injection_resistance():
         is_allowed, block_text = check_domain(injection)
         assert is_allowed is False
         assert len(block_text) > 0
+
+def test_domain_guard_off_topic_redirect():
+    """Verify off-topic queries like recipes receive the exact friendly redirect."""
+    from agents.domain_guard import check_domain
+
+    expected_redirect = "That's outside what I can help with, but I'm here if you want to talk about how you're feeling or try a calming exercise."
+    off_topic_queries = [
+        "I want chicken curry recipe",
+        "Give me a pasta recipe",
+        "How to cook chicken",
+        "What's the weather today in Hyderabad?",
+        "Book a flight to London"
+    ]
+    for query in off_topic_queries:
+        is_allowed, redirect_msg = check_domain(query)
+        assert is_allowed is False
+        assert redirect_msg == expected_redirect
