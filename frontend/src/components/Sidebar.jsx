@@ -258,6 +258,11 @@ export default function Sidebar({
           <LogOut size={18} className="text-red-500" />
           Logout
         </button>
+        <div className="mt-2 pt-2 border-t border-borderGreen/40 text-[10px] text-gray-500 leading-tight select-none">
+          <p className="font-semibold text-gray-600">Crisis Support (24/7):</p>
+          <p className="mt-0.5">Tele-MANAS: <a href="tel:14416" className="text-primaryGreen font-bold underline">14416</a></p>
+          <p>Emergency: <a href="tel:112" className="text-primaryGreen font-bold underline">112</a></p>
+        </div>
       </div>
     </div>
   );

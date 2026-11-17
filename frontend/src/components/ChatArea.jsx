@@ -400,6 +400,20 @@ export default function ChatArea({
         </div>
       </div>
 
+      {/* Persistent Safety & Medical Disclaimer Banner */}
+      <div className="bg-amber-50/90 border-b border-amber-200/70 px-4 py-2 text-[11px] text-amber-900 flex items-center justify-between gap-2 shadow-xs">
+        <div className="flex items-center gap-1.5 leading-snug">
+          <span className="font-semibold text-amber-800">⚠️ Disclaimer:</span>
+          <span>CalmMind AI is for emotional wellness only, not medical care. If in crisis, call <strong>Tele-MANAS (14416)</strong> or <strong>112</strong> immediately.</span>
+        </div>
+        <a 
+          href="tel:14416"
+          className="shrink-0 font-bold bg-amber-700 text-white px-2.5 py-0.5 rounded-full hover:bg-amber-800 transition-colors text-[10px]"
+        >
+          Call 14416
+        </a>
+      </div>
+
       {/* Messages viewport */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         {loading ? (

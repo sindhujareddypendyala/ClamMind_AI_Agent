@@ -1,3 +1,4 @@
+from agents.crisis_detector import evaluate_crisis
 from agents.domain_guard import check_domain
 from agents.emotion_detector import detect_emotion
 from agents.memory_manager import get_context_memory
@@ -12,7 +13,7 @@ def generate_personalized_fallback(user_id, user_message, emotion, recs):
     
     user_name = ""
     try:
-        user = db.get_user() if hasattr(db, 'get_user') else None
+        user = db.get_user_by_id(user_id) if user_id and hasattr(db, 'get_user_by_id') else None
         if user and isinstance(user, dict):
             user_name = user.get('name', '').strip()
     except Exception:
@@ -77,6 +78,7 @@ def generate_personalized_fallback(user_id, user_message, emotion, recs):
 def run_agent_pipeline(user_id, conversation_id, user_message):
     """
     Executes the entire Multi-Agent pipeline:
+    0. Crisis Intervention (Dual-layer deterministic + LLM risk classifier) - Bypasses Domain Guard
     1. Domain Guard Check
     2. Emotion Detection
     3. Memory assembly
@@ -87,6 +89,33 @@ def run_agent_pipeline(user_id, conversation_id, user_message):
     
     Returns: A dictionary with 'content', 'emotion', 'exercises', 'plan', 'blocked'.
     """
+    import database.db_manager as db
+
+    # 0. Safety & Crisis Detection (Runs BEFORE Domain Guard to prevent any crisis blockage)
+    user_name = ""
+    if user_id:
+        try:
+            u = db.get_user_by_id(user_id)
+            if u:
+                user_name = u.get("name", "")
+        except Exception:
+            pass
+
+    is_crisis, crisis_data = evaluate_crisis(user_message, user_id=user_id, user_name=user_name)
+    if is_crisis:
+        return {
+            "content": crisis_data["response_text"],
+            "emotion": "crisis",
+            "exercises": {
+                "breathing": "Calm Breathing",
+                "wellness": "Grounding Exercise"
+            },
+            "plan": "Crisis Support",
+            "blocked": False,
+            "is_crisis": True,
+            "risk_level": crisis_data.get("risk_level", "elevated")
+        }
+
     # 1. Domain Guard Check
     is_allowed, block_response = check_domain(user_message)
     if not is_allowed:
@@ -95,7 +124,8 @@ def run_agent_pipeline(user_id, conversation_id, user_message):
             "emotion": "neutral",
             "exercises": None,
             "plan": None,
-            "blocked": True
+            "blocked": True,
+            "is_crisis": False
         }
     
     # 2. Emotion Detection
@@ -181,5 +211,6 @@ Please synthesize these inputs and write the final response to the user followin
             "wellness": recs['wellness_exercise']
         },
         "plan": recs['wellness_plan_type'],
-        "blocked": False
+        "blocked": False,
+        "is_crisis": False
     }

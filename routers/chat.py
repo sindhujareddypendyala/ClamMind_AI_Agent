@@ -131,6 +131,8 @@ def send_message(data: MessageCreateSchema, user_id: int = Depends(get_current_u
         norm_emotion = "sadness"
     elif detected_emotion in ["burnout", "tired"]:
         norm_emotion = "burnout"
+    elif detected_emotion in ["crisis"]:
+        norm_emotion = "crisis"
     else:
         norm_emotion = "neutral"
 
@@ -140,7 +142,8 @@ def send_message(data: MessageCreateSchema, user_id: int = Depends(get_current_u
         "stress": 50,
         "anxiety": 40,
         "sadness": 40,
-        "burnout": 30
+        "burnout": 30,
+        "crisis": 20
     }
     wellness_score = score_mapping.get(norm_emotion, 70)
     db.log_auto_mood(user_id, data.conversation_id, norm_emotion, wellness_score)
