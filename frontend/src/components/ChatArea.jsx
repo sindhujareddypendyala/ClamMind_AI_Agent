@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  Send, Mic, Volume2, VolumeX, Sparkles, AlertCircle, Loader2, Copy, Bookmark, BookmarkCheck
+  Send, Mic, Volume2, VolumeX, Sparkles, AlertCircle, Loader2, Copy, Bookmark, BookmarkCheck, Lock
 } from 'lucide-react';
 import { chatAPI, voiceAPI, favoritesAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import VoiceModal from './VoiceModal';
 import ReactMarkdown from 'react-markdown';
 
@@ -14,6 +15,7 @@ export default function ChatArea({
   setRefreshTrigger,
   setActivePage
 }) {
+  const { isGuest, promptAuth } = useAuth();
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -23,6 +25,7 @@ export default function ChatArea({
   const [playingMessageId, setPlayingMessageId] = useState(null);
   const [favorites, setFavorites] = useState([]);
   const [latestRecommendation, setLatestRecommendation] = useState(null);
+  const [isGuestChatActive, setIsGuestChatActive] = useState(false);
   
   const audioRef = useRef(null);
   const bottomRef = useRef(null);
@@ -32,10 +35,12 @@ export default function ChatArea({
     setLatestRecommendation(null);
     if (currentConversationId) {
       fetchMessages();
+    } else if (isGuest) {
+      fetchMessages();
     } else {
       setMessages([]);
     }
-  }, [currentConversationId]);
+  }, [currentConversationId, isGuest]);
 
   // Scroll to bottom on new messages
   useEffect(() => {
@@ -71,6 +76,10 @@ export default function ChatArea({
   };
 
   const handleStartChat = async () => {
+    if (isGuest) {
+      setIsGuestChatActive(true);
+      return;
+    }
     try {
       setLoading(true);
       const data = await chatAPI.createConversation();
@@ -114,6 +123,7 @@ export default function ChatArea({
     setInputText('');
     setSending(true);
     setLatestRecommendation(null);
+    setIsGuestChatActive(true);
 
     // Optimistically add user message
     const userMsg = { id: Date.now(), role: 'user', content: text, created_at: new Date().toISOString() };
@@ -123,6 +133,10 @@ export default function ChatArea({
       const data = await chatAPI.sendMessage(currentConversationId, text);
       if (data.status === 'success') {
         const fullResponseText = data.response.content;
+
+        if (data.conversation_id && !currentConversationId) {
+          setCurrentConversationId(data.conversation_id);
+        }
         
         // Save recommendations metadata to state
         setLatestRecommendation({
@@ -138,8 +152,10 @@ export default function ChatArea({
         await streamResponseText(fullResponseText);
         
         // Fetch full message list to get proper ids and timestamps
-        const updated = await chatAPI.getMessages(currentConversationId);
-        setMessages(updated);
+        const updated = await chatAPI.getMessages(currentConversationId || data.conversation_id);
+        if (updated && Array.isArray(updated) && updated.length > 0) {
+          setMessages(updated);
+        }
         setRefreshTrigger(prev => prev + 1);
       }
     } catch (err) {
@@ -166,6 +182,11 @@ export default function ChatArea({
   };
 
   const toggleFavorite = async (message) => {
+    if (isGuest) {
+      promptAuth('Create a free account to bookmark and save favorite reflections', 'signup');
+      return;
+    }
+
     const isFav = favorites.find(f => f.content === message.content);
     try {
       if (isFav) {
@@ -316,7 +337,7 @@ export default function ChatArea({
   // -------------------------------------------------------------
   // LANDING PAGE HERO VIEW
   // -------------------------------------------------------------
-  if (!currentConversationId) {
+  if (!currentConversationId && (!isGuest || (!isGuestChatActive && messages.length === 0))) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-6 md:p-12 bg-wellnessBg overflow-y-auto h-full select-none">
         <motion.div 
@@ -399,6 +420,21 @@ export default function ChatArea({
           </h2>
           <p className="text-xs text-gray-400">Therapeutic synthesis active</p>
         </div>
+
+        {isGuest && (
+          <div className="flex items-center gap-2">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              Guest Mode (in-memory)
+            </span>
+            <button
+              onClick={() => promptAuth('Create an account to save your chat history and unlock all tools', 'signup')}
+              className="px-3 py-1.5 rounded-xl bg-primaryGreen text-white text-xs font-semibold hover:bg-darkGreen transition-all shadow-xs flex items-center gap-1"
+            >
+              <Lock size={12} /> Sign Up to Save
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Persistent Safety & Medical Disclaimer Banner */}

@@ -1,35 +1,36 @@
 import React, { useState, useEffect } from 'react';
 import { 
   MessageSquare, Calendar, LineChart, Wind, Sparkles, Star, 
-  User, Download, LogOut, Plus, Trash2, Edit2, Pin, Check, X, Menu
+  User, Download, LogOut, Plus, Trash2, Edit2, Pin, Check, X, Menu, Lock, LogIn
 } from 'lucide-react';
 import { chatAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 export default function Sidebar({ 
-  user, 
   activePage, 
   setActivePage, 
   currentConversationId, 
   setCurrentConversationId, 
-  onLogout,
   refreshTrigger,
   setRefreshTrigger
 }) {
+  const { user, isGuest, logout, promptAuth } = useAuth();
   const [conversations, setConversations] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [editTitle, setEditTitle] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    if (user) {
+    if (!isGuest && user) {
       fetchConversations();
+    } else {
+      setConversations([]);
     }
-  }, [user, refreshTrigger]);
+  }, [user, isGuest, refreshTrigger]);
 
   const fetchConversations = async () => {
     try {
       const data = await chatAPI.getConversations();
-      // Ensure data is sorted
       setConversations(data);
     } catch (err) {
       console.error('Error fetching conversations:', err);
@@ -37,6 +38,14 @@ export default function Sidebar({
   };
 
   const handleNewChat = async () => {
+    if (isGuest) {
+      // For guests, reset current conversation id to start fresh chat view
+      setCurrentConversationId(null);
+      setActivePage('chat');
+      setMobileOpen(false);
+      return;
+    }
+
     try {
       const data = await chatAPI.createConversation();
       if (data.status === 'success') {
@@ -138,13 +147,22 @@ export default function Sidebar({
   };
 
   const navItems = [
-    { id: 'chat', label: 'AI Companion', icon: MessageSquare },
-    { id: 'planner', label: 'Wellness Planner', icon: Calendar },
-    { id: 'tracker', label: 'Mood Tracker', icon: LineChart },
-    { id: 'exercises', label: 'Wellness Exercises', icon: Wind },
-    { id: 'prediction', label: 'Mood Prediction', icon: Sparkles },
-    { id: 'favorites', label: 'Favorites', icon: Star },
+    { id: 'chat', label: 'AI Companion', icon: MessageSquare, requiresAuth: false },
+    { id: 'planner', label: 'Wellness Planner', icon: Calendar, requiresAuth: true },
+    { id: 'tracker', label: 'Mood Tracker', icon: LineChart, requiresAuth: true },
+    { id: 'exercises', label: 'Wellness Exercises', icon: Wind, requiresAuth: true },
+    { id: 'prediction', label: 'Mood Prediction', icon: Sparkles, requiresAuth: true },
+    { id: 'favorites', label: 'Favorites', icon: Star, requiresAuth: true },
   ];
+
+  const handleNavClick = (item) => {
+    if (item.requiresAuth && isGuest) {
+      promptAuth(`Create a free account to track your mood and unlock ${item.label}`, 'signup');
+      return;
+    }
+    setActivePage(item.id);
+    setMobileOpen(false);
+  };
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-wellnessBg border-r border-borderGreen text-gray-800 select-none">
@@ -154,7 +172,7 @@ export default function Sidebar({
           <span>🌿</span> CalmMind AI
         </h1>
         <p className="text-xs text-accentGreen mt-1 font-medium">
-          Welcome back, {user?.name || 'Friend'} 👋
+          {isGuest ? 'Welcome, Guest 👋' : `Welcome back, ${user?.name || 'Friend'} 👋`}
         </p>
       </div>
 
@@ -175,18 +193,25 @@ export default function Sidebar({
           {navItems.map(item => {
             const Icon = item.icon;
             const active = activePage === item.id;
+            const isLocked = item.requiresAuth && isGuest;
+
             return (
               <button
                 key={item.id}
-                onClick={() => { setActivePage(item.id); setMobileOpen(false); }}
-                className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                onClick={() => handleNavClick(item)}
+                className={`flex items-center justify-between w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
                   active 
                     ? 'bg-lightGreen text-primaryGreen' 
                     : 'text-gray-600 hover:bg-lightGreen/50 hover:text-darkGreen'
                 }`}
               >
-                <Icon size={18} className={active ? 'text-primaryGreen' : 'text-gray-400'} />
-                {item.label}
+                <div className="flex items-center gap-3">
+                  <Icon size={18} className={active ? 'text-primaryGreen' : 'text-gray-400'} />
+                  <span>{item.label}</span>
+                </div>
+                {isLocked && (
+                  <Lock size={13} className="text-gray-400" title="Sign up to unlock" />
+                )}
               </button>
             );
           })}
@@ -198,66 +223,102 @@ export default function Sidebar({
             History
           </h3>
 
-          {/* Pinned Sub-section */}
-          {pinned.length > 0 && (
-            <div className="mb-4">
-              <p className="px-3 text-[10px] font-semibold text-gray-400 mb-1">📌 Pinned</p>
-              <div className="space-y-0.5">
-                {pinned.map(conv => renderHistoryItem(conv))}
+          {isGuest ? (
+            /* Guest Mode History Info */
+            <div className="mx-2 p-3 rounded-2xl bg-white/70 border border-borderGreen/60 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-darkGreen">
+                <span>💬</span> Active Guest Session
               </div>
+              <p className="text-[11px] text-gray-500 leading-relaxed">
+                Guest chats are stored in memory for this visit. Create a free account to save your chat history permanently.
+              </p>
+              <button
+                onClick={() => promptAuth('Create an account to save your conversations permanently', 'signup')}
+                className="w-full py-1.5 px-2 bg-lightGreen text-primaryGreen rounded-lg font-semibold text-[11px] hover:bg-primaryGreen hover:text-white transition-colors"
+              >
+                Save My Chats
+              </button>
             </div>
-          )}
-
-          {/* Chronological Sub-sections */}
-          {Object.entries(groups).map(([groupName, items]) => {
-            if (items.length === 0) return null;
-            return (
-              <div key={groupName} className="mb-4">
-                <p className="px-3 text-[10px] font-semibold text-gray-400 mb-1">{groupName}</p>
-                <div className="space-y-0.5">
-                  {items.map(conv => renderHistoryItem(conv))}
+          ) : (
+            /* Registered User History */
+            <>
+              {/* Pinned Sub-section */}
+              {pinned.length > 0 && (
+                <div className="mb-4">
+                  <p className="px-3 text-[10px] font-semibold text-gray-400 mb-1">📌 Pinned</p>
+                  <div className="space-y-0.5">
+                    {pinned.map(conv => renderHistoryItem(conv))}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              )}
 
-          {conversations.length === 0 && (
-            <p className="px-3 text-xs text-gray-400 italic">No conversations yet.</p>
+              {/* Chronological Sub-sections */}
+              {Object.entries(groups).map(([groupName, items]) => {
+                if (items.length === 0) return null;
+                return (
+                  <div key={groupName} className="mb-4">
+                    <p className="px-3 text-[10px] font-semibold text-gray-400 mb-1">{groupName}</p>
+                    <div className="space-y-0.5">
+                      {items.map(conv => renderHistoryItem(conv))}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {conversations.length === 0 && (
+                <p className="px-3 text-xs text-gray-400 italic">No conversations yet.</p>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {/* Settings & Footer Profile */}
       <div className="p-4 border-t border-borderGreen/50 bg-white/40 space-y-1">
-        <button
-          onClick={() => { setActivePage('profile'); setMobileOpen(false); }}
-          className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
-            activePage === 'profile' 
-              ? 'bg-lightGreen text-primaryGreen' 
-              : 'text-gray-600 hover:bg-lightGreen/50'
-          }`}
-        >
-          <User size={18} className="text-gray-400" />
-          Edit Profile
-        </button>
-        <button
-          onClick={() => { setActivePage('export'); setMobileOpen(false); }}
-          className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
-            activePage === 'export' 
-              ? 'bg-lightGreen text-primaryGreen' 
-              : 'text-gray-600 hover:bg-lightGreen/50'
-          }`}
-        >
-          <Download size={18} className="text-gray-400" />
-          Export Data
-        </button>
-        <button
-          onClick={onLogout}
-          className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium text-red-600 hover:bg-red-50/50 transition-all"
-        >
-          <LogOut size={18} className="text-red-500" />
-          Logout
-        </button>
+        {isGuest ? (
+          /* Guest CTA in Footer */
+          <button
+            onClick={() => promptAuth('Sign in or create an account to access all features', 'login')}
+            className="flex items-center justify-center gap-2.5 w-full py-2.5 rounded-xl bg-primaryGreen text-white text-sm font-semibold hover:bg-darkGreen transition-all shadow-xs"
+          >
+            <LogIn size={16} />
+            Sign In / Sign Up
+          </button>
+        ) : (
+          /* Registered User Profile Options */
+          <>
+            <button
+              onClick={() => { setActivePage('profile'); setMobileOpen(false); }}
+              className={`flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                activePage === 'profile' 
+                  ? 'bg-lightGreen text-primaryGreen' 
+                  : 'text-gray-600 hover:bg-lightGreen/50'
+              }`}
+            >
+              <User size={18} className="text-gray-400" />
+              Edit Profile
+            </button>
+            <button
+              onClick={() => { setActivePage('export'); setMobileOpen(false); }}
+              className={`flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                activePage === 'export' 
+                  ? 'bg-lightGreen text-primaryGreen' 
+                  : 'text-gray-600 hover:bg-lightGreen/50'
+              }`}
+            >
+              <Download size={18} className="text-gray-400" />
+              Export Data
+            </button>
+            <button
+              onClick={logout}
+              className="flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium text-red-600 hover:bg-red-50/50 transition-all"
+            >
+              <LogOut size={18} className="text-red-500" />
+              Logout
+            </button>
+          </>
+        )}
+
         <div className="mt-2 pt-2 border-t border-borderGreen/40 text-[10px] text-gray-500 leading-tight select-none">
           <p className="font-semibold text-gray-600">Crisis Support (24/7):</p>
           <p className="mt-0.5">Tele-MANAS: <a href="tel:14416" className="text-primaryGreen font-bold underline">14416</a></p>

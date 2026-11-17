@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { 
-  User, ShieldAlert, AlertTriangle, Save, Loader2, Check, Shield 
+  User, ShieldAlert, AlertTriangle, Save, Loader2, Check, Shield, Mail 
 } from 'lucide-react';
 import { authAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
-export default function Settings({ user, setUser, onLogout }) {
+export default function Settings({ onLogout }) {
+  const { user, setUser } = useAuth();
   const [name, setName] = useState(user?.name || '');
   const [age, setAge] = useState(user?.age || 20);
   const [occupation, setOccupation] = useState(user?.occupation || '');
@@ -32,7 +34,8 @@ export default function Settings({ user, setUser, onLogout }) {
       });
       
       if (data.status === 'success') {
-        setUser(data.user);
+        if (setUser) setUser(data.user);
+        localStorage.setItem('calmmind_user', JSON.stringify(data.user));
         setMessage({ type: 'success', text: 'Profile updated successfully! 🌿' });
       }
     } catch (err) {
@@ -45,7 +48,7 @@ export default function Settings({ user, setUser, onLogout }) {
 
   const handleDeleteAccount = async () => {
     if (!user) return;
-    const confirmText = `Are you absolutely sure you want to delete your profile? All conversations, planner items, favorites, and mood logs will be permanently deleted. This action CANNOT be undone.`;
+    const confirmText = `Are you absolutely sure you want to permanently delete your account? All conversations, planner items, favorites, and mood logs will be erased permanently. This action CANNOT be undone.`;
     
     if (window.confirm(confirmText)) {
       setDeleting(true);
@@ -55,11 +58,11 @@ export default function Settings({ user, setUser, onLogout }) {
         } catch {
           await authAPI.deleteProfile(user.id);
         }
-        alert('Your profile and all associated data have been permanently deleted.');
-        onLogout(); // Clean up app states
+        alert('Your account and all associated data have been permanently erased.');
+        if (onLogout) onLogout();
       } catch (err) {
         console.error(err);
-        alert('Failed to delete profile. Please try again.');
+        alert('Failed to delete account. Please try again.');
       } finally {
         setDeleting(false);
       }
@@ -85,6 +88,21 @@ export default function Settings({ user, setUser, onLogout }) {
         </h3>
 
         <form onSubmit={handleSave} className="space-y-4">
+          {user?.email && (
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-gray-500 uppercase">Account Email</label>
+              <div className="relative">
+                <Mail size={16} className="absolute left-3.5 top-3 text-gray-400" />
+                <input
+                  type="text"
+                  disabled
+                  value={user.email}
+                  className="w-full bg-gray-50 border border-borderGreen/40 rounded-xl pl-10 pr-4 py-2.5 text-sm text-gray-500 cursor-not-allowed"
+                />
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1">
             <label className="text-xs font-semibold text-gray-500 uppercase">Full Name</label>
             <input
@@ -139,7 +157,7 @@ export default function Settings({ user, setUser, onLogout }) {
           <Shield size={16} /> Privacy & Data Rights
         </h3>
         <p className="text-xs text-gray-600 leading-relaxed">
-          CalmMind AI stores your nickname, age, check-in mood logs, and chat reflections strictly to personalize supportive wellness conversations.
+          CalmMind AI stores your display name, check-in mood logs, and chat reflections strictly to personalize supportive wellness conversations.
           We never sell personal data or retain clinical records. Your session is protected by cryptographic tokens, and you retain the absolute right to purge all data at any moment.
         </p>
       </div>
@@ -150,7 +168,7 @@ export default function Settings({ user, setUser, onLogout }) {
           <AlertTriangle size={16} /> Danger Zone
         </h3>
         <p className="text-xs text-gray-500 leading-relaxed">
-          Once you delete your user profile, it cannot be restored. All conversations, favorited items, logs, and wellness planner targets will be instantly wiped out from the local database.
+          Once you delete your account, it cannot be restored. All conversations, favorited items, mood logs, and wellness planner targets will be instantly wiped out from the database.
         </p>
 
         <button
@@ -158,7 +176,7 @@ export default function Settings({ user, setUser, onLogout }) {
           disabled={deleting}
           className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-xs transition-all shadow-xs"
         >
-          {deleting ? 'Deleting Profile...' : 'Delete Profile & Data'}
+          {deleting ? 'Deleting Account...' : 'Delete my account and data'}
         </button>
       </div>
     </motion.div>
