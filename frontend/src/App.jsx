@@ -18,8 +18,23 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [showProfileForm, setShowProfileForm] = useState(false);
   const [activePage, setActivePage] = useState('chat'); // 'chat', 'planner', 'tracker', 'exercises', 'prediction', 'favorites', 'profile', 'export'
-  const [currentConversationId, setCurrentConversationId] = useState(null);
+  const [currentConversationId, setCurrentConversationId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('calmmind_current_conv');
+      return saved ? parseInt(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+
+  useEffect(() => {
+    if (currentConversationId) {
+      localStorage.setItem('calmmind_current_conv', String(currentConversationId));
+    } else {
+      localStorage.removeItem('calmmind_current_conv');
+    }
+  }, [currentConversationId]);
 
   // Profile Form state
   const [name, setName] = useState('');
@@ -81,6 +96,7 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem('calmmind_user');
+    localStorage.removeItem('calmmind_current_conv');
     setUser(null);
     setCurrentConversationId(null);
     setActivePage('chat');

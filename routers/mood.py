@@ -203,25 +203,29 @@ def get_mood_logs(days: int = 30, user_id: int = Depends(get_current_user_id)):
         by_date = {}
         for idx, l in enumerate(all_logs):
             dt = parse_date(l['created_at'])
-            date_str = dt.strftime("%b %d")
-            by_date.setdefault(date_str, []).append(all_period_scores[idx])
-        daily_trends = [{"date": k, "score": int(sum(v)/len(v))} for k, v in by_date.items()][-10:]
+            sort_key = dt.strftime("%Y-%m-%d")
+            display_label = dt.strftime("%b %d")
+            by_date.setdefault((sort_key, display_label), []).append(all_period_scores[idx])
+        daily_trends = [{"date": disp, "score": int(sum(v)/len(v))} for (k, disp), v in sorted(by_date.items(), key=lambda x: x[0][0])][-10:]
         
         # Weekly trends
         by_week = {}
         for idx, l in enumerate(all_logs):
             dt = parse_date(l['created_at'])
-            week_str = f"Wk {dt.isocalendar()[1]}"
-            by_week.setdefault(week_str, []).append(all_period_scores[idx])
-        weekly_trends = [{"week": k, "score": int(sum(v)/len(v))} for k, v in by_week.items()][-6:]
+            iso_year, iso_week, _ = dt.isocalendar()
+            sort_key = f"{iso_year}-{iso_week:02d}"
+            display_label = f"Wk {iso_week}"
+            by_week.setdefault((sort_key, display_label), []).append(all_period_scores[idx])
+        weekly_trends = [{"week": disp, "score": int(sum(v)/len(v))} for (k, disp), v in sorted(by_week.items(), key=lambda x: x[0][0])][-6:]
         
         # Monthly trends
         by_month = {}
         for idx, l in enumerate(all_logs):
             dt = parse_date(l['created_at'])
-            month_str = dt.strftime("%b")
-            by_month.setdefault(month_str, []).append(all_period_scores[idx])
-        monthly_trends = [{"month": k, "score": int(sum(v)/len(v))} for k, v in by_month.items()][-6:]
+            sort_key = dt.strftime("%Y-%m")
+            display_label = dt.strftime("%b %Y") if dt.year != datetime.datetime.now().year else dt.strftime("%b")
+            by_month.setdefault((sort_key, display_label), []).append(all_period_scores[idx])
+        monthly_trends = [{"month": disp, "score": int(sum(v)/len(v))} for (k, disp), v in sorted(by_month.items(), key=lambda x: x[0][0])][-6:]
 
         # 6. Insights
         insights = []

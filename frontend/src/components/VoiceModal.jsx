@@ -68,11 +68,20 @@ export default function VoiceModal({ isOpen, onClose, onTranscriptionComplete })
     samplesRef.current = [];
     recordingIdRef.current = `rec_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
     
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setError('Voice recording is not supported in your browser or connection is not secure (HTTPS required).');
+      return;
+    }
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
 
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) {
+        setError('Web Audio API is not supported in this browser.');
+        return;
+      }
       const audioContext = new AudioContextClass();
       audioContextRef.current = audioContext;
 
@@ -96,7 +105,13 @@ export default function VoiceModal({ isOpen, onClose, onTranscriptionComplete })
       setIsRecording(true);
     } catch (err) {
       console.error(err);
-      setError('Microphone access denied or audio device not found.');
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        setError('Microphone permission was denied. Please allow microphone access in your browser settings.');
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        setError('No microphone found. Please connect an audio input device.');
+      } else {
+        setError('Could not access microphone: ' + (err.message || 'Unknown error'));
+      }
     }
   };
 
@@ -120,9 +135,22 @@ export default function VoiceModal({ isOpen, onClose, onTranscriptionComplete })
         audioContextRef.current.close();
       }
 
+      setIsRecording(false);
+
+      if (samplesRef.current.length === 0) {
+        setError('No audio recorded. Please try again.');
+        return;
+      }
+
+      // Check for silence (very low amplitude)
+      const maxAmplitude = samplesRef.current.reduce((max, s) => Math.max(max, Math.abs(s)), 0);
+      if (maxAmplitude < 0.005) {
+        setError('Recorded audio was silent or volume was too low. Please speak closer to your microphone.');
+        return;
+      }
+
       // Convert captured PCM floats to mono WAV Blob
       const wavBlob = bufferToWav(samplesRef.current, sampleRate);
-      setIsRecording(false);
       handleAudioUpload(wavBlob);
     }
   };
