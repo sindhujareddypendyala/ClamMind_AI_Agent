@@ -236,22 +236,37 @@ def call_gemini(system_prompt, user_prompt, temperature=0.7, json_mode=False, ma
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
         
+    import time
     last_error = ""
     for model_name in models_to_try:
         payload["model"] = model_name
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=15)
-            if response.status_code == 200:
-                data = response.json()
-                return data["choices"][0]["message"]["content"]
-            else:
-                try:
-                    err_json = response.json()
-                    err_msg = err_json.get("error", {}).get("message", response.text)
-                except Exception:
-                    err_msg = response.text
-                last_error = f"{response.status_code} - {err_msg}"
-        except Exception as e:
-            last_error = str(e)
+        for attempt in range(2):  # Try model up to 2 times with backoff on rate-limits
+            try:
+                response = requests.post(url, headers=headers, json=payload, timeout=20)
+                if response.status_code == 200:
+                    data = response.json()
+                    return data["choices"][0]["message"]["content"]
+                elif response.status_code == 429:
+                    last_error = f"Rate limited on {model_name}"
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                elif response.status_code in [500, 502, 503, 504]:
+                    last_error = f"Server temporary error {response.status_code} on {model_name}"
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                else:
+                    try:
+                        err_json = response.json()
+                        err_msg = err_json.get("error", {}).get("message", response.text)
+                    except Exception:
+                        err_msg = response.text
+                    last_error = f"{response.status_code} - {err_msg}"
+                    break
+            except requests.Timeout:
+                last_error = f"Timeout (20s) requesting {model_name}"
+                break
+            except Exception as e:
+                last_error = str(e)
+                break
             
     return f"Error communicating with Groq API: {last_error}"

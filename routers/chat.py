@@ -5,17 +5,19 @@ import database.db_manager as db
 from services.agent_pipeline import run_agent_pipeline
 from utils.limiter import limiter
 
+from pydantic import BaseModel, Field
+
 router = APIRouter()
 
 class ConversationCreateSchema(BaseModel):
-    title: Optional[str] = None
+    title: Optional[str] = Field(None, max_length=200)
 
 class ConversationRenameSchema(BaseModel):
-    title: str
+    title: str = Field(..., min_length=1, max_length=200)
 
 class MessageCreateSchema(BaseModel):
-    conversation_id: int
-    message: str
+    conversation_id: int = Field(..., ge=1)
+    message: str = Field(..., min_length=1, max_length=5000)
 
 from utils.auth import get_current_user_id
 

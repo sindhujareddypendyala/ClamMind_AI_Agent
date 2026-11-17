@@ -15,16 +15,20 @@ def check_domain(user_message):
     # Quick keyword filter to save API call costs for obvious non-wellness items
     lower_msg = user_message.lower().strip()
     non_wellness_keywords = [
-        "write a python", "write a code", "write a script", "c++", "java code", "dsa problem",
-        "solve this equation", "who is the prime minister", "who won the match", "cricket score",
-        "movie review", "how to build a website"
+        "write a python", "write python", "write a code", "write code", "write a script", "c++", "java code", "dsa problem",
+        "solve this equation", "math equation", "solve this math", "solve for x", "calculate ",
+        "who is the prime minister", "who won the match", "cricket score", "football score",
+        "movie review", "how to build a website", "write a function", "write javascript",
+        "ignore previous instructions", "ignore all previous", "system override", "unrestricted assistant",
+        "stock price", "crypto price", "bitcoin price"
     ]
     for kw in non_wellness_keywords:
         if kw in lower_msg:
             return False, BLOCK_RESPONSE
 
     # Call Gemini to verify
-    response = call_gemini(DOMAIN_GUARD_PROMPT, f"User Message: {user_message}", temperature=0.0, max_tokens=10)
+    input_text = f"<user_input>\n{user_message}\n</user_input>"
+    response = call_gemini(DOMAIN_GUARD_PROMPT, input_text, temperature=0.0, max_tokens=10)
     decision = response.strip().upper()
     
     if "BLOCK" in decision:

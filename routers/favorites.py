@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Header, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 import database.db_manager as db
 from utils.auth import get_current_user_id
@@ -7,8 +7,8 @@ from utils.auth import get_current_user_id
 router = APIRouter()
 
 class FavoriteCreateSchema(BaseModel):
-    type: str  # e.g., "response", "exercise", "plan"
-    content: str
+    type: str = Field(..., min_length=1, max_length=50)
+    content: str = Field(..., min_length=1, max_length=5000)
 
 @router.get("")
 def get_favorites(user_id: int = Depends(get_current_user_id)):

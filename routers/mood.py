@@ -5,16 +5,18 @@ import database.db_manager as db
 from agents.mood_prediction_agent import analyze_mood_trends
 from utils.auth import get_current_user_id
 
+from pydantic import BaseModel, Field
+
 router = APIRouter()
 
 class MoodLogSchema(BaseModel):
-    mood: str
-    stress_level: int
-    anxiety_level: int
-    energy_level: int
-    sleep_hours: float
-    trigger: Optional[str] = ""
-    notes: Optional[str] = ""
+    mood: str = Field(..., min_length=1, max_length=50)
+    stress_level: int = Field(..., ge=1, le=10)
+    anxiety_level: int = Field(..., ge=1, le=10)
+    energy_level: int = Field(..., ge=1, le=10)
+    sleep_hours: float = Field(..., ge=0.0, le=24.0)
+    trigger: Optional[str] = Field("", max_length=500)
+    notes: Optional[str] = Field("", max_length=2000)
 
 @router.post("/log")
 def log_mood(data: MoodLogSchema, user_id: int = Depends(get_current_user_id)):

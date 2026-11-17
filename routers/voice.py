@@ -1,40 +1,51 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import os
 import services.voice_service as voice_service
 from utils.limiter import limiter
 
 router = APIRouter()
 
-class TTSSchema(BaseModel):
-    text: str
+MAX_AUDIO_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
-processed_recordings = {}
+class TTSSchema(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000, description="Text to convert to speech")
 
 @router.post("/transcribe")
 @limiter.limit("10/minute")
 async def transcribe_audio_endpoint(request: Request, file: UploadFile = File(...)):
-    filename = file.filename
-    if filename and filename in processed_recordings:
-        return {"status": "success", "transcript": processed_recordings[filename]}
-        
+    """
+    Transcribes uploaded audio files.
+    Validates file presence, size limits, and delegates to voice service.
+    """
+    if not file or not file.filename:
+        raise HTTPException(status_code=400, detail="No audio file was uploaded.")
+
+    content = await file.read()
+    if not content or len(content) == 0:
+        raise HTTPException(status_code=400, detail="Empty audio file submitted.")
+
+    if len(content) > MAX_AUDIO_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Audio file exceeds the 10MB size limit.")
+
     try:
-        content = await file.read()
         transcription = voice_service.transcribe_audio(content)
-        if filename:
-            processed_recordings[filename] = transcription
         return {"status": "success", "transcript": transcription}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to transcribe audio: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Failed to transcribe audio: {str(e)}")
 
 @router.post("/tts")
 def text_to_speech_endpoint(data: TTSSchema):
-    if not data.text.strip():
+    """
+    Converts text to an MP3 speech audio file.
+    """
+    clean_text = data.text.strip()
+    if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
     
-    filepath = voice_service.text_to_speech(data.text)
+    filepath = voice_service.text_to_speech(clean_text)
     if not filepath or not os.path.exists(filepath):
-        raise HTTPException(status_code=500, detail="Failed to synthesize speech.")
+        raise HTTPException(status_code=502, detail="Failed to synthesize speech audio.")
         
     return FileResponse(filepath, media_type="audio/mpeg", filename=os.path.basename(filepath))

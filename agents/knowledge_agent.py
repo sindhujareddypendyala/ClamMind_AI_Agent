@@ -1,7 +1,10 @@
 import os
 import json
 
-KB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "backend", "knowledge_base", "mental_health.json")
+ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
+KB_PATH = os.path.join(ROOT_DIR, "knowledge_base", "mental_health.json")
+if not os.path.exists(KB_PATH):
+    KB_PATH = os.path.join(ROOT_DIR, "backend", "knowledge_base", "mental_health.json")
 
 def get_wellness_guidance(emotion: str):
     """

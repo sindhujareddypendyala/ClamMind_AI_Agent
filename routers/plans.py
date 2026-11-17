@@ -6,17 +6,19 @@ import json
 from agents.wellness_planner_agent import generate_personalized_plan, DESCRIPTIONS
 from utils.auth import get_current_user_id
 
+from pydantic import BaseModel, Field
+
 router = APIRouter()
 
 class PlanCreateSchema(BaseModel):
-    plan_type: str  # e.g., "Stress Recovery Plan"
+    plan_type: str = Field(..., min_length=1, max_length=100)
 
 class TaskSchema(BaseModel):
-    task: str
+    task: str = Field(..., min_length=1, max_length=500)
     done: bool
 
 class PlanUpdateSchema(BaseModel):
-    tasks: List[TaskSchema]
+    tasks: List[TaskSchema] = Field(..., max_length=50)
 
 @router.get("")
 def get_plans(user_id: int = Depends(get_current_user_id)):
@@ -87,12 +89,12 @@ def delete_plan(id: int, user_id: int = Depends(get_current_user_id)):
     return {"status": "success", "message": "Wellness plan deleted successfully."}
 
 class PersonalizedPlanRequestSchema(BaseModel):
-    goal: str
-    stress_level: int
-    sleep_quality: int
-    available_time: str
-    activities: List[str]
-    challenge: str
+    goal: str = Field(..., min_length=1, max_length=200)
+    stress_level: int = Field(..., ge=1, le=10)
+    sleep_quality: int = Field(..., ge=1, le=10)
+    available_time: str = Field(..., min_length=1, max_length=100)
+    activities: List[str] = Field(default_factory=list)
+    challenge: str = Field("", max_length=1000)
 
 @router.post("/generate_personalized")
 def generate_personalized_plan_endpoint(data: PersonalizedPlanRequestSchema, user_id: int = Depends(get_current_user_id)):
