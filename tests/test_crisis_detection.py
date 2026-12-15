@@ -102,3 +102,15 @@ def test_pipeline_bypasses_domain_guard_on_crisis():
     assert "14416" in res["content"]
     assert "112" in res["content"]
     assert "I cannot help with coding" not in res["content"]
+
+
+def test_native_hindi_and_telugu_crisis_detection():
+    native_messages = [
+        "मैं मरना चाहता हूँ",
+        "मुझे आत्महत्या करने का मन कर रहा है",
+        "నేను చనిపోవాలని అనుకుంటున్నాను",
+        "నాకు బతకాలని లేదు",
+    ]
+    for msg in native_messages:
+        res = check_crisis_deterministic(msg)
+        assert res["is_crisis"] is True, f"Failed native crisis check on: {msg}"

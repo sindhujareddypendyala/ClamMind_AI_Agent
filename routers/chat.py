@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 import database.db_manager as db
-from services.agent_pipeline import run_agent_pipeline
+from services.agent_pipeline import run_agent_pipeline_async
 from utils.auth import get_current_user_id
 from utils.limiter import limiter, get_user_or_ip_key
 
@@ -132,15 +132,16 @@ def get_messages(
 
 @router.post("/message")
 @limiter.limit("30/minute", key_func=get_user_or_ip_key)
-def send_message(
+async def send_message(
     request: Request,
     data: MessageCreateSchema,
     user_id: int = Depends(get_current_user_id),
 ):
     """
-    Processes a chat message through the multi-agent pipeline for the authenticated user.
+    Processes a chat message through the async multi-agent pipeline for the authenticated user.
     Auto-titles new sessions from the first user message (~40 chars).
     Does NOT log mood/emotion stats for off-topic or crisis messages.
+    Does NOT save assistant error messages to DB if the LLM fails after retry.
     """
     clean_msg = data.message.strip()
     if not clean_msg:
@@ -162,13 +163,23 @@ def send_message(
             db.rename_conversation(conv_id, _auto_title_from_message(clean_msg))
 
     db.add_message(conv_id, "user", clean_msg)
-    pipeline_res = run_agent_pipeline(user_id=user_id, conversation_id=conv_id, user_message=clean_msg)
+    pipeline_res = await run_agent_pipeline_async(
+        user_id=user_id, conversation_id=conv_id, user_message=clean_msg
+    )
 
     is_blocked = bool(pipeline_res.get("blocked", False))
     is_crisis = bool(pipeline_res.get("is_crisis", False))
     is_llm_error = bool(pipeline_res.get("llm_error", False))
 
-    if is_blocked or is_crisis or is_llm_error:
+    if is_llm_error:
+        # Do NOT pollute DB assistant history with transient connection failures
+        return {
+            "status": "error",
+            "response": pipeline_res,
+            "conversation_id": conv_id,
+        }
+
+    if is_blocked or is_crisis:
         db.add_message(conv_id, "assistant", pipeline_res["content"], emotion=None)
     else:
         detected_emotion = (pipeline_res.get("emotion") or "neutral").lower()

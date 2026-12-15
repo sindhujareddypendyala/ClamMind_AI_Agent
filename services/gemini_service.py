@@ -1,272 +1,170 @@
-import os
 import json
+import os
+import time
 import requests
+from typing import List, Dict, Optional, Any
 from dotenv import load_dotenv
 from groq import Groq
+
+from utils.logging_config import log_llm_event
 
 load_dotenv()
 
 client = None
-api_key = None
+
 
 def get_groq_client():
     global client
     if client is None:
-        api_key = os.getenv("GROQ_API_KEY")
-        if api_key:
-            client = Groq(api_key=api_key)
+        key = os.getenv("GROQ_API_KEY")
+        if key:
+            client = Groq(api_key=key)
     return client
 
-def get_chat_response(history, api_key=None):
-    conversation = ""
 
-    for msg in history[-10:]:
-        role = msg.get("role", "user")
-        content = msg.get("content", "")
-        conversation += f"{role}: {content}\n"
-
-    prompt = f"""
-You are CalmMind AI, a mental wellness assistant.
-
-Analyze the user's emotional state and return ONLY valid JSON.
-
-Required JSON format:
-
-{{
-    "response": "empathetic response",
-    "mood": "😊 Positive",
-    "stress_level": "Low",
-    "confidence_score": 90,
-    "recommendations": [
-        "Take a short walk",
-        "Practice breathing"
-    ],
-    "affirmation": "I am capable and resilient."
-}}
-
-Conversation:
-{conversation}
-"""
-
-    cli = get_groq_client()
-    if not cli:
-        return {
-            "response": "Error: Groq API key is not configured. Please add GROQ_API_KEY to your env/Render settings.",
-            "mood": "💭 Reflective",
-            "stress_level": "Medium",
-            "confidence_score": 50,
-            "recommendations": [],
-            "affirmation": ""
-        }
-
-    try:
-        completion = cli.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are CalmMind AI."
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            temperature=0.7
-        )
-
-        content = completion.choices[0].message.content
-
-        try:
-            return json.loads(content)
-        except Exception:
-            return {
-                "response": content,
-                "mood": "💭 Reflective",
-                "stress_level": "Medium",
-                "confidence_score": 85,
-                "recommendations": [
-                    "Take a few deep breaths",
-                    "Practice self-care"
-                ],
-                "affirmation": "You are stronger than you think."
-            }
-
-    except Exception as e:
-        return {
-            "response": f"Error: {str(e)}",
-            "mood": "💭 Reflective",
-            "stress_level": "Medium",
-            "confidence_score": 50,
-            "recommendations": [],
-            "affirmation": ""
-        }
-
-
-def generate_wellness_plan(user_data, api_key=None):
-    prompt = f"""
-Create a wellness plan for:
-
-Name: {user_data.get('name', '')}
-Occupation: {user_data.get('occupation', '')}
-Stress Level: {user_data.get('stress_level', '')}
-Sleep Hours: {user_data.get('sleep_hours', '')}
-Goal: {user_data.get('goal', '')}
-Challenge: {user_data.get('challenge', '')}
-
-Return ONLY JSON:
-
-{{
-    "morning_routine": [],
-    "afternoon_routine": [],
-    "evening_routine": [],
-    "breathing_exercise": {{
-        "name": "",
-        "instructions": "",
-        "duration": "",
-        "benefits": ""
-    }},
-    "affirmation": "",
-    "weekly_guidance": []
-}}
-"""
-
-    cli = get_groq_client()
-    if not cli:
-        raise ValueError("Groq client not configured")
-
-    try:
-        completion = cli.chat.completions.create(
-            model="llama-3.1-8b-instant",
-            messages=[
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            temperature=0.7
-        )
-
-        content = completion.choices[0].message.content
-
-        try:
-            return json.loads(content)
-        except Exception:
-            return {
-                "morning_routine": [
-                    "Drink water",
-                    "Stretch"
-                ],
-                "afternoon_routine": [
-                    "Walk 10 minutes"
-                ],
-                "evening_routine": [
-                    "Journal thoughts"
-                ],
-                "breathing_exercise": {
-                    "name": "Box Breathing",
-                    "instructions": "4-4-4-4 cycle",
-                    "duration": "5 minutes",
-                    "benefits": "Reduces stress"
-                },
-                "affirmation": "I am calm and capable.",
-                "weekly_guidance": [
-                    "Take breaks",
-                    "Sleep consistently"
-                ]
-            }
-
-    except Exception:
-        return {
-            "morning_routine": [],
-            "afternoon_routine": [],
-            "evening_routine": [],
-            "breathing_exercise": {},
-            "affirmation": "",
-            "weekly_guidance": []
-        }
-
-def call_gemini(system_prompt, user_prompt, temperature=0.7, json_mode=False, max_tokens=None):
+def call_groq_chat(
+    messages: List[Dict[str, str]],
+    temperature: float = 0.7,
+    json_mode: bool = False,
+    max_tokens: Optional[int] = None,
+    agent_name: str = "synthesis",
+    user_id: Optional[int] = None,
+) -> Dict[str, Any]:
     """
-    Invokes the Groq LLM with system and user prompts.
-    Tries primary model (llama-3.1-8b-instant) and active fallbacks.
+    Sends a structured multi-turn messages array to Groq Llama 3.1.
+    Retries once with backoff on 429 or timeout.
+    Logs metadata only (user_id, latency_ms, status, error_type) - never message content or prompts.
     """
-    global api_key
-    if not api_key:
-        api_key = os.getenv("GROQ_API_KEY")
-        
-    if not api_key:
-        return "Error: Groq API key is not configured. Please add GROQ_API_KEY to your .env file."
-    
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    if not key:
+        log_llm_event(
+            agent=agent_name,
+            user_id=user_id,
+            latency_ms=0.0,
+            status="error",
+            error_type="missing_api_key",
+        )
+        return {"ok": False, "content": "", "error_type": "missing_api_key"}
+
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
-        "Authorization": f"Bearer {api_key.strip()}",
-        "Content-Type": "application/json"
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
     }
-    
-    # Active Groq models in priority order
-    models_to_try = [
-        "llama-3.1-8b-instant",
-        "llama-3.3-70b-versatile",
-        "llama-3.1-70b-versatile",
-        "mixtral-8x7b-32768"
-    ]
-    
-    sys_content = system_prompt or ""
-    usr_content = user_prompt or ""
-    
-    if json_mode:
-        if "json" not in sys_content.lower() and "json" not in usr_content.lower():
-            sys_content += "\nRespond strictly in valid JSON format."
-            
-    messages = []
-    if sys_content:
-        messages.append({"role": "system", "content": sys_content})
-    if usr_content:
-        messages.append({"role": "user", "content": usr_content})
 
-    payload = {
+    formatted_messages = [
+        {"role": m["role"], "content": m["content"]}
+        for m in messages
+        if m.get("role") in ("system", "user", "assistant") and m.get("content")
+    ]
+
+    if json_mode and formatted_messages:
+        if "json" not in formatted_messages[0]["content"].lower():
+            formatted_messages[0]["content"] += "\nRespond strictly in valid JSON format."
+
+    model_name = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+    payload: Dict[str, Any] = {
+        "model": model_name,
         "temperature": temperature,
-        "messages": messages
+        "messages": formatted_messages,
     }
-    
     if max_tokens:
         payload["max_tokens"] = max_tokens
-        
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
-        
-    import time
-    last_error = ""
-    for model_name in models_to_try:
-        payload["model"] = model_name
-        for attempt in range(2):  # Try model up to 2 times with backoff on rate-limits
-            try:
-                response = requests.post(url, headers=headers, json=payload, timeout=20)
-                if response.status_code == 200:
-                    data = response.json()
-                    return data["choices"][0]["message"]["content"]
-                elif response.status_code == 429:
-                    last_error = f"Rate limited on {model_name}"
-                    time.sleep(1.0 * (attempt + 1))
+
+    last_error_type = "unknown_error"
+    overall_start = time.perf_counter()
+
+    # Try once + retry once with backoff on 429 / timeout / transient 5xx
+    for attempt in range(2):
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=20)
+            elapsed_ms = (time.perf_counter() - overall_start) * 1000.0
+
+            if response.status_code == 200:
+                data = response.json()
+                content = data["choices"][0]["message"]["content"]
+                log_llm_event(
+                    agent=agent_name,
+                    user_id=user_id,
+                    latency_ms=elapsed_ms,
+                    status="ok",
+                    model=model_name,
+                )
+                return {"ok": True, "content": content, "model": model_name}
+
+            if response.status_code == 429:
+                last_error_type = "rate_limit_429"
+                if attempt == 0:
+                    time.sleep(1.0)
                     continue
-                elif response.status_code in [500, 502, 503, 504]:
-                    last_error = f"Server temporary error {response.status_code} on {model_name}"
-                    time.sleep(0.5 * (attempt + 1))
+                break
+
+            if response.status_code in (500, 502, 503, 504):
+                last_error_type = f"http_{response.status_code}"
+                if attempt == 0:
+                    time.sleep(0.5)
                     continue
-                else:
-                    try:
-                        err_json = response.json()
-                        err_msg = err_json.get("error", {}).get("message", response.text)
-                    except Exception:
-                        err_msg = response.text
-                    last_error = f"{response.status_code} - {err_msg}"
-                    break
-            except requests.Timeout:
-                last_error = f"Timeout (20s) requesting {model_name}"
                 break
-            except Exception as e:
-                last_error = str(e)
-                break
-            
-    return f"Error communicating with Groq API: {last_error}"
+
+            last_error_type = f"http_{response.status_code}"
+            break
+
+        except requests.Timeout:
+            last_error_type = "timeout"
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            break
+        except Exception as e:
+            last_error_type = type(e).__name__
+            break
+
+    elapsed_ms = (time.perf_counter() - overall_start) * 1000.0
+    log_llm_event(
+        agent=agent_name,
+        user_id=user_id,
+        latency_ms=elapsed_ms,
+        status="error",
+        model=model_name,
+        error_type=last_error_type,
+    )
+    return {"ok": False, "content": "", "error_type": last_error_type}
+
+
+def call_gemini(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.7,
+    json_mode: bool = False,
+    max_tokens: Optional[int] = None,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+    agent_name: str = "llm_call",
+    user_id: Optional[int] = None,
+) -> str:
+    """
+    Builds a proper Groq chat messages list (system + optional DB history turns + user)
+    and returns the response string (or 'Error communicating with Groq API: <type>' on failure).
+    """
+    messages: List[Dict[str, str]] = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    if history_messages:
+        for h in history_messages:
+            if h.get("role") in ("user", "assistant") and h.get("content"):
+                messages.append({"role": h["role"], "content": h["content"]})
+    if user_prompt:
+        messages.append({"role": "user", "content": user_prompt})
+
+    res = call_groq_chat(
+        messages=messages,
+        temperature=temperature,
+        json_mode=json_mode,
+        max_tokens=max_tokens,
+        agent_name=agent_name,
+        user_id=user_id,
+    )
+    if res["ok"]:
+        return res["content"]
+    return f"Error communicating with Groq API: {res.get('error_type', 'connection_failed')}"

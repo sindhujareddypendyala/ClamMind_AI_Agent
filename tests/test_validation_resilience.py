@@ -62,17 +62,17 @@ def test_validation_voice_endpoints(client, auth_headers):
     assert res.status_code == 422
 
 def test_pipeline_agent_failure_resilience():
-    """Verify that if an agent throws an exception, pipeline gracefully recovers with fallback."""
-    from services.agent_pipeline import run_agent_pipeline
+    """Verify that if sub-agents crash and synthesis LLM fails, pipeline surfaces a clean connection message (not a fake canned reply)."""
+    from services.agent_pipeline import run_agent_pipeline, LLM_UNAVAILABLE_MESSAGE
 
     with patch("services.agent_pipeline.detect_emotion", side_effect=RuntimeError("Emotion model crash")):
         with patch("services.agent_pipeline.generate_therapeutic_guidance", side_effect=Exception("Therapist failure")):
             with patch("services.agent_pipeline.call_gemini", side_effect=Exception("Groq API 503")):
                 res = run_agent_pipeline(user_id=1, conversation_id=1, user_message="I feel so overwhelmed with work")
                 assert res is not None
-                assert "content" in res
-                assert len(res["content"]) > 0
-                assert not res["content"].startswith("Error:")
+                assert res["llm_error"] is True
+                assert res["content"] == LLM_UNAVAILABLE_MESSAGE
+                assert "having trouble connecting" in res["content"].lower()
 
 def test_domain_guard_prompt_injection_resistance():
     """Verify domain guard blocks non-wellness instructions disguised as system overrides."""
@@ -92,11 +92,11 @@ def test_domain_guard_off_topic_redirect():
     """Verify off-topic queries like recipes receive the exact friendly redirect."""
     from agents.domain_guard import check_domain
 
-    expected_redirect = "That's outside what I can help with, but I'm here if you want to talk about how you're feeling or try a calming exercise."
+    expected_redirect = "I'm here for emotional wellbeing, so I can't help with that. How are you feeling right now?"
     off_topic_queries = [
         "I want chicken curry recipe",
+        "how to cook chicken curry",
         "Give me a pasta recipe",
-        "How to cook chicken",
         "What's the weather today in Hyderabad?",
         "Book a flight to London"
     ]

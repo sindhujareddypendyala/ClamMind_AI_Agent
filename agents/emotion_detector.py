@@ -1,13 +1,15 @@
+from typing import Optional
 from services.gemini_service import call_gemini
 from prompts.templates import EMOTION_DETECTOR_PROMPT
 
-def detect_emotion(user_message):
+
+def detect_emotion(user_message: str, user_id: Optional[int] = None) -> str:
     """
     Analyzes user message and returns the detected emotion as a string.
-    Uses high-precision keyword detection first, then LLM.
+    Uses fast keyword detection first, then LLM fallback.
     """
-    msg_lower = user_message.lower()
-    
+    msg_lower = (user_message or "").lower()
+
     # Priority keyword detection
     if any(k in msg_lower for k in ["stress", "stressed", "stressful", "pressured", "pressure"]):
         return "stressed"
@@ -29,14 +31,24 @@ def detect_emotion(user_message):
         return "calm"
 
     try:
-        response = call_gemini(EMOTION_DETECTOR_PROMPT, f"User Message: {user_message}", temperature=0.1, max_tokens=10)
+        response = call_gemini(
+            EMOTION_DETECTOR_PROMPT,
+            f"<user_input>\n{user_message}\n</user_input>",
+            temperature=0.1,
+            max_tokens=10,
+            agent_name="emotion_detector",
+            user_id=user_id,
+        )
         if response and not response.startswith("Error"):
             emotion = response.strip().lower()
-            valid_emotions = ["anxious", "stressed", "sad", "angry", "tired", "overwhelmed", "lonely", "happy", "calm", "neutral"]
+            valid_emotions = [
+                "anxious", "stressed", "sad", "angry", "tired",
+                "overwhelmed", "lonely", "happy", "calm", "neutral",
+            ]
             for e in valid_emotions:
                 if e in emotion:
                     return e
-    except Exception as e:
-        print(f"Emotion detection error: {e}")
-        
+    except Exception:
+        pass
+
     return "neutral"
