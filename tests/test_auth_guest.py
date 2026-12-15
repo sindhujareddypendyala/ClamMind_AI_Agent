@@ -394,3 +394,52 @@ def test_demo_rate_limit_keys_on_first_x_forwarded_for_ip():
         headers={"X-Forwarded-For": "203.0.113.99, 10.0.0.1"},
     )
     assert other_ip.status_code == 200
+
+
+def test_logout_and_relogin_different_client_preserves_history(monkeypatch):
+    """
+    Acceptance check: Log out and log in again on a different browser/client ->
+    persisted chat sessions and messages remain intact for that user.
+    """
+    monkeypatch.setenv("GROQ_API_KEY", "test_key_for_mock")
+    from unittest.mock import MagicMock, patch
+
+    email = f"persist_{uuid.uuid4().hex[:8]}@example.com"
+    pw = "StrongPass123"
+
+    browser_a = TestClient(app)
+    reg = browser_a.post(
+        "/api/auth/register",
+        json={"name": "Meera", "age": 24, "occupation": "Analyst", "email": email, "password": pw},
+    )
+    assert reg.status_code == 200
+    headers_a = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"choices": [{"message": {"content": "I'm glad you shared that."}}]}
+
+    with patch("services.gemini_service.requests.post", return_value=mock_resp):
+        msg_res = browser_a.post(
+            "/api/chat/message",
+            json={"message": "I am feeling anxious about my presentation"},
+            headers=headers_a,
+        )
+        assert msg_res.status_code == 200
+        conv_id = msg_res.json()["conversation_id"]
+
+    # Logout from Browser A
+    assert browser_a.post("/api/auth/logout").status_code == 200
+
+    # Log in from Browser B (brand new TestClient with empty cookie jar)
+    browser_b = TestClient(app)
+    login_b = browser_b.post("/api/auth/login", json={"email": email, "password": pw})
+    assert login_b.status_code == 200
+    headers_b = {"Authorization": f"Bearer {login_b.json()['access_token']}"}
+
+    sessions_b = browser_b.get("/api/chat/conversations", headers=headers_b).json()
+    assert any(s["id"] == conv_id for s in sessions_b)
+
+    msgs_b = browser_b.get(f"/api/chat/messages?conversation_id={conv_id}", headers=headers_b).json()
+    assert len(msgs_b) == 2
+    assert "presentation" in msgs_b[0]["content"]

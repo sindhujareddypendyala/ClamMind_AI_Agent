@@ -97,6 +97,16 @@ def test_user_session_isolation(client, test_users):
     del_fav_res = client.delete(f"/api/favorites/{fav_id}", headers=headers_b)
     assert del_fav_res.status_code == 403
 
+    # User A creates a wellness plan -> User B cannot view, edit, or delete it
+    plan_res = client.post("/api/plans", json={"plan_type": "Stress Recovery Plan"}, headers=headers_a)
+    assert plan_res.status_code == 200
+    plan_id = plan_res.json()["plan_id"]
+
+    bob_plans = client.get("/api/plans", headers=headers_b).json()
+    assert all(p["id"] != plan_id for p in bob_plans)
+    assert client.put(f"/api/plans/{plan_id}", json={"tasks": [{"task": "hack", "done": True}]}, headers=headers_b).status_code == 403
+    assert client.delete(f"/api/plans/{plan_id}", headers=headers_b).status_code == 403
+
 def test_bola_protection_on_profile_endpoints(client, test_users):
     """Verify BOLA protection prevents User B from deleting or exporting User A's profile."""
     user_a, user_b = test_users
