@@ -78,24 +78,9 @@ def pin_conversation(id: int, user_id: int = Depends(get_current_user_id)):
     if conv['user_id'] != user_id:
         raise HTTPException(status_code=403, detail="Not authorized to pin this conversation.")
         
-    conn = db.get_db_connection()
-    row = conn.execute("SELECT * FROM conversations WHERE id = ?", (id,)).fetchone()
-    current_pin = 0
-    try:
-        current_pin = row['pinned']
-    except IndexError:
-        conn.execute("ALTER TABLE conversations ADD COLUMN pinned INTEGER DEFAULT 0")
-        conn.commit()
-        row = conn.execute("SELECT * FROM conversations WHERE id = ?", (id,)).fetchone()
-        current_pin = row['pinned']
-        
-    new_pin = 1 if current_pin == 0 else 0
-    conn.execute("UPDATE conversations SET pinned = ? WHERE id = ?", (new_pin, id))
-    conn.commit()
-    conn.close()
-    
-    state = "pinned" if new_pin == 1 else "unpinned"
-    return {"status": "success", "message": f"Conversation {state} successfully.", "pinned": new_pin == 1}
+    pinned_now = db.toggle_pin_conversation(id)
+    state = "pinned" if pinned_now else "unpinned"
+    return {"status": "success", "message": f"Conversation {state} successfully.", "pinned": pinned_now}
 
 
 @router.get("/messages")

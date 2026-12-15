@@ -29,9 +29,7 @@ def add_favorite(data: FavoriteCreateSchema, user_id: int = Depends(get_current_
 @router.delete("/{id}")
 def delete_favorite(id: int, user_id: int = Depends(get_current_user_id)):
     # Verify ownership
-    conn = db.get_db_connection()
-    fav = conn.execute("SELECT * FROM favorites WHERE id = ?", (id,)).fetchone()
-    conn.close()
+    fav = db.get_favorite(id)
     
     if not fav:
         raise HTTPException(status_code=404, detail="Favorite item not found.")

@@ -45,9 +45,7 @@ def generate_plan(data: PlanCreateSchema, user_id: int = Depends(get_current_use
 @router.put("/{id}")
 def update_plan(id: int, data: PlanUpdateSchema, user_id: int = Depends(get_current_user_id)):
     # Retrieve existing plan to check ownership
-    conn = db.get_db_connection()
-    plan = conn.execute("SELECT * FROM wellness_plans WHERE id = ?", (id,)).fetchone()
-    conn.close()
+    plan = db.get_wellness_plan(id)
     
     if not plan:
         raise HTTPException(status_code=404, detail="Wellness plan not found.")
@@ -76,9 +74,7 @@ def update_plan(id: int, data: PlanUpdateSchema, user_id: int = Depends(get_curr
 @router.delete("/{id}")
 def delete_plan(id: int, user_id: int = Depends(get_current_user_id)):
     # Check ownership
-    conn = db.get_db_connection()
-    plan = conn.execute("SELECT * FROM wellness_plans WHERE id = ?", (id,)).fetchone()
-    conn.close()
+    plan = db.get_wellness_plan(id)
     
     if not plan:
         raise HTTPException(status_code=404, detail="Wellness plan not found.")

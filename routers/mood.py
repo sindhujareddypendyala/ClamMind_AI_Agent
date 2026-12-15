@@ -245,15 +245,7 @@ def get_mood_logs(days: int = 30, user_id: int = Depends(get_current_user_id)):
         low_sleep_count = sum(1 for l in all_logs[-7:] if l.get('sleep_hours') and l.get('sleep_hours') < 6.0)
         
         # Count conversation sleep mentions for this user
-        conn = db.get_db_connection()
-        sleep_convs = conn.execute("""
-            SELECT COUNT(DISTINCT m.conversation_id) as count 
-            FROM messages m
-            JOIN conversations c ON m.conversation_id = c.id
-            WHERE c.user_id = ? AND (m.content LIKE '%sleep%' OR m.content LIKE '%insomnia%' OR m.content LIKE '%tired%' OR m.content LIKE '%wake up%')
-        """, (user_id,)).fetchone()
-        sleep_count = sleep_convs['count'] if sleep_convs else 0
-        conn.close()
+        sleep_count = db.count_sleep_mention_sessions(user_id)
         
         if sleep_count > 0:
             insights.append(f"Sleep-related concerns appeared in {sleep_count} conversations.")

@@ -1,595 +1,637 @@
-import sqlite3
-import os
 import json
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
+from typing import Optional, List, Dict, Any
+from sqlalchemy import or_, func
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "calmmind.db")
+from database.session import engine, SessionLocal, Base
+from database.models import (
+    User,
+    ChatSession,
+    Message,
+    Mood,
+    Plan,
+    Favorite,
+    ConversationState,
+    RefreshToken,
+)
 
-def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
 
 def init_db():
-    conn = get_db_connection()
-    cursor = conn.cursor()
+    """Creates tables if they do not exist (Alembic handles versioned schema migrations)."""
+    Base.metadata.create_all(bind=engine)
 
-    # Create Users Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        age INTEGER,
-        occupation TEXT,
-        session_token TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
 
-    # Attempt to add session_token and auth columns for existing DBs
-    auth_columns = [
-        ("session_token", "TEXT"),
-        ("email", "TEXT"),
-        ("password_hash", "TEXT"),
-        ("role", "TEXT DEFAULT 'user'"),
-        ("is_verified", "INTEGER DEFAULT 0"),
-        ("verification_token", "TEXT"),
-        ("reset_token", "TEXT"),
-        ("reset_token_expires", "TIMESTAMP")
-    ]
-    for col_name, col_type in auth_columns:
-        try:
-            cursor.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}")
-        except sqlite3.OperationalError:
-            pass
-
-    # Unique index on email
-    try:
-        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)")
-    except sqlite3.OperationalError:
-        pass
-
-    import secrets
-    unseeded = cursor.execute("SELECT id FROM users WHERE session_token IS NULL").fetchall()
-    for row in unseeded:
-        cursor.execute("UPDATE users SET session_token = ? WHERE id = ?", (secrets.token_hex(24), row['id']))
-
-    # Create Conversations Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS conversations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        title TEXT NOT NULL,
-        pinned INTEGER DEFAULT 0,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    )
-    """)
-
-    # Attempt to add pinned column for existing DBs
-    try:
-        cursor.execute("ALTER TABLE conversations ADD COLUMN pinned INTEGER DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
-
-    # Create Messages Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS messages (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        conversation_id INTEGER NOT NULL,
-        role TEXT NOT NULL,
-        content TEXT NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-    )
-    """)
-
-    # Create Mood Logs Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS mood_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        mood TEXT NOT NULL,
-        stress_level INTEGER NOT NULL,
-        anxiety_level INTEGER NOT NULL,
-        energy_level INTEGER NOT NULL,
-        sleep_hours REAL NOT NULL,
-        trigger TEXT,
-        notes TEXT,
-        conversation_id INTEGER,
-        emotion TEXT,
-        wellness_score INTEGER,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    )
-    """)
-
-    # Attempt to alter table for existing databases
-    try:
-        cursor.execute("ALTER TABLE mood_logs ADD COLUMN conversation_id INTEGER")
-    except sqlite3.OperationalError:
-        pass
-    try:
-        cursor.execute("ALTER TABLE mood_logs ADD COLUMN emotion TEXT")
-    except sqlite3.OperationalError:
-        pass
-    try:
-        cursor.execute("ALTER TABLE mood_logs ADD COLUMN wellness_score INTEGER")
-    except sqlite3.OperationalError:
-        pass
-
-    # Create Wellness Plans Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS wellness_plans (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        type TEXT NOT NULL,
-        title TEXT NOT NULL,
-        description TEXT,
-        tasks_json TEXT NOT NULL,
-        progress REAL DEFAULT 0.0,
-        completed INTEGER DEFAULT 0,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    )
-    """)
-
-    # Create Favorites Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS favorites (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        type TEXT NOT NULL,
-        content TEXT NOT NULL,
-        saved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    )
-    """)
-
-    # Create Conversation States Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS conversation_states (
-        conversation_id INTEGER PRIMARY KEY,
-        current_topic TEXT,
-        current_emotion TEXT,
-        conversation_stage INTEGER DEFAULT 1,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-    )
-    """)
-
-    # Create Refresh Tokens Table
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS refresh_tokens (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        token TEXT UNIQUE NOT NULL,
-        expires_at TIMESTAMP NOT NULL,
-        revoked INTEGER DEFAULT 0,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    )
-    """)
-
-    conn.commit()
-    conn.close()
-
+# ==========================================
 # User Operations
-def get_user():
-    conn = get_db_connection()
-    user = conn.execute("SELECT * FROM users ORDER BY id ASC LIMIT 1").fetchone()
-    conn.close()
-    return dict(user) if user else None
-
-def get_user_by_id(user_id):
-    conn = get_db_connection()
-    user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
-
-def get_user_by_token(token):
-    if not token:
+# ==========================================
+def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
+    if not user_id:
         return None
-    conn = get_db_connection()
-    user = conn.execute("SELECT * FROM users WHERE session_token = ?", (token,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        return user.to_dict() if user else None
 
-def create_user(name, age, occupation, session_token=None):
-    import secrets
-    if not session_token:
-        session_token = secrets.token_hex(24)
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO users (name, age, occupation, session_token) VALUES (?, ?, ?, ?)",
-        (name, age, occupation, session_token)
-    )
-    user_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return user_id
 
-def update_user(user_id, name, age, occupation):
-    conn = get_db_connection()
-    conn.execute(
-        "UPDATE users SET name = ?, age = ?, occupation = ? WHERE id = ?",
-        (name, age, occupation, user_id)
-    )
-    conn.commit()
-    conn.close()
-
-def delete_user_profile(user_id):
-    conn = get_db_connection()
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("""
-        DELETE FROM conversation_states WHERE conversation_id IN (
-            SELECT id FROM conversations WHERE user_id = ?
-        )
-    """, (user_id,))
-    conn.execute("DELETE FROM favorites WHERE user_id = ?", (user_id,))
-    conn.execute("DELETE FROM wellness_plans WHERE user_id = ?", (user_id,))
-    conn.execute("DELETE FROM mood_logs WHERE user_id = ?", (user_id,))
-    conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)", (user_id,))
-    conn.execute("DELETE FROM conversations WHERE user_id = ?", (user_id,))
-    conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))
-    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    conn.commit()
-    conn.close()
-
-# Conversation Operations
-def create_conversation(user_id, title):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO conversations (user_id, title) VALUES (?, ?)",
-        (user_id, title)
-    )
-    conv_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return conv_id
-
-def get_conversations(user_id):
-    conn = get_db_connection()
-    rows = conn.execute(
-        "SELECT * FROM conversations WHERE user_id = ? ORDER BY created_at DESC",
-        (user_id,)
-    ).fetchall()
-    conn.close()
-    return [dict(row) for row in rows]
-
-def get_conversation(conversation_id):
-    conn = get_db_connection()
-    row = conn.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
-def delete_conversation(conversation_id):
-    conn = get_db_connection()
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
-    conn.commit()
-    conn.close()
-
-def rename_conversation(conversation_id, new_title):
-    conn = get_db_connection()
-    conn.execute(
-        "UPDATE conversations SET title = ? WHERE id = ?",
-        (new_title, conversation_id)
-    )
-    conn.commit()
-    conn.close()
-
-def get_conversation_messages(conversation_id):
-    conn = get_db_connection()
-    rows = conn.execute(
-        "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id ASC",
-        (conversation_id,)
-    ).fetchall()
-    conn.close()
-    return [dict(row) for row in rows]
-
-def add_message(conversation_id, role, content):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
-        (conversation_id, role, content)
-    )
-    msg_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return msg_id
-
-# Mood Log Operations
-def log_mood(user_id, mood, stress_level, anxiety_level, energy_level, sleep_hours, trigger, notes):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO mood_logs (user_id, mood, stress_level, anxiety_level, energy_level, sleep_hours, trigger, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (user_id, mood, stress_level, anxiety_level, energy_level, sleep_hours, trigger, notes))
-    log_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return log_id
-
-def log_auto_mood(user_id, conversation_id, emotion, wellness_score):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO mood_logs (user_id, conversation_id, emotion, mood, wellness_score, stress_level, anxiety_level, energy_level, sleep_hours)
-        VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0)
-    """, (user_id, conversation_id, emotion, emotion, wellness_score))
-    log_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return log_id
-
-def get_mood_logs(user_id, days=30):
-    conn = get_db_connection()
-    # Filter by user and optional date range
-    rows = conn.execute("""
-        SELECT * FROM mood_logs 
-        WHERE user_id = ? 
-        ORDER BY created_at DESC 
-        LIMIT ?
-    """, (user_id, days)).fetchall()
-    conn.close()
-    # Reverse to make it chronological
-    logs = [dict(row) for row in rows]
-    logs.reverse()
-    return logs
-
-# Wellness Plan Operations
-def create_wellness_plan(user_id, plan_type, title, description, tasks):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    tasks_json = json.dumps(tasks)
-    cursor.execute("""
-        INSERT INTO wellness_plans (user_id, type, title, description, tasks_json, progress, completed)
-        VALUES (?, ?, ?, ?, ?, 0.0, 0)
-    """, (user_id, plan_type, title, description, tasks_json))
-    plan_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return plan_id
-
-def get_wellness_plans(user_id):
-    conn = get_db_connection()
-    rows = conn.execute(
-        "SELECT * FROM wellness_plans WHERE user_id = ? ORDER BY created_at DESC",
-        (user_id,)
-    ).fetchall()
-    conn.close()
-    return [dict(row) for row in rows]
-
-def update_wellness_plan(plan_id, tasks, progress, completed):
-    conn = get_db_connection()
-    tasks_json = json.dumps(tasks)
-    conn.execute("""
-        UPDATE wellness_plans 
-        SET tasks_json = ?, progress = ?, completed = ? 
-        WHERE id = ?
-    """, (tasks_json, progress, completed, plan_id))
-    conn.commit()
-    conn.close()
-
-def delete_wellness_plan(plan_id):
-    conn = get_db_connection()
-    conn.execute("DELETE FROM wellness_plans WHERE id = ?", (plan_id,))
-    conn.commit()
-    conn.close()
-
-# Favorites Operations
-def add_favorite(user_id, fav_type, content):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO favorites (user_id, type, content) VALUES (?, ?, ?)",
-        (user_id, fav_type, content)
-    )
-    fav_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return fav_id
-
-def get_favorites(user_id):
-    conn = get_db_connection()
-    rows = conn.execute(
-        "SELECT * FROM favorites WHERE user_id = ? ORDER BY saved_at DESC",
-        (user_id,)
-    ).fetchall()
-    conn.close()
-    return [dict(row) for row in rows]
-
-def delete_favorite(fav_id):
-    conn = get_db_connection()
-    conn.execute("DELETE FROM favorites WHERE id = ?", (fav_id,))
-    conn.commit()
-    conn.close()
-
-# Export Data
-def export_user_data(user_id):
-    conn = get_db_connection()
-    
-    user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    if not user:
-        conn.close()
-        return None
-    
-    data = {
-        "profile": dict(user),
-        "conversations": [],
-        "mood_logs": [],
-        "wellness_plans": [],
-        "favorites": []
-    }
-    
-    # Conversations & Messages
-    convs = conn.execute("SELECT * FROM conversations WHERE user_id = ?", (user_id,)).fetchall()
-    for conv in convs:
-        conv_dict = dict(conv)
-        msgs = conn.execute("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id ASC", (conv['id'],)).fetchall()
-        conv_dict["messages"] = [dict(msg) for msg in msgs]
-        data["conversations"].append(conv_dict)
-        
-    # Mood logs
-    moods = conn.execute("SELECT * FROM mood_logs WHERE user_id = ? ORDER BY created_at ASC", (user_id,)).fetchall()
-    data["mood_logs"] = [dict(mood) for mood in moods]
-    
-    # Wellness plans
-    plans = conn.execute("SELECT * FROM wellness_plans WHERE user_id = ?", (user_id,)).fetchall()
-    data["wellness_plans"] = [dict(plan) for plan in plans]
-    
-    # Favorites
-    favs = conn.execute("SELECT * FROM favorites WHERE user_id = ?", (user_id,)).fetchall()
-    data["favorites"] = [dict(fav) for fav in favs]
-    
-    conn.close()
-    return data
-
-def get_conversation_state(conversation_id):
-    conn = get_db_connection()
-    row = conn.execute("SELECT * FROM conversation_states WHERE conversation_id = ?", (conversation_id,)).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
-def save_conversation_state(conversation_id, current_topic, current_emotion, conversation_stage):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    row = conn.execute("SELECT 1 FROM conversation_states WHERE conversation_id = ?", (conversation_id,)).fetchone()
-    if row:
-        cursor.execute("""
-            UPDATE conversation_states 
-            SET current_topic = ?, current_emotion = ?, conversation_stage = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE conversation_id = ?
-        """, (current_topic, current_emotion, conversation_stage, conversation_id))
-    else:
-        cursor.execute("""
-            INSERT INTO conversation_states (conversation_id, current_topic, current_emotion, conversation_stage)
-            VALUES (?, ?, ?, ?)
-        """, (conversation_id, current_topic, current_emotion, conversation_stage))
-    conn.commit()
-    conn.close()
-
-# Authentication & Account Operations
-def get_user_by_email(email: str):
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     if not email:
         return None
-    conn = get_db_connection()
-    user = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
-    conn.close()
-    return dict(user) if user else None
+    clean_email = email.strip().lower()
+    with SessionLocal() as db:
+        user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+        return user.to_dict() if user else None
 
-def create_auth_user(email: str, password_hash: str, name: str = "", age: int = 20, occupation: str = "", role: str = "user", verification_token: str = None):
-    import secrets
-    session_token = secrets.token_hex(24)
-    display_name = name.strip() if name and name.strip() else email.split("@")[0]
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO users (email, password_hash, name, age, occupation, role, session_token, verification_token, is_verified)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-    """, (email.strip().lower(), password_hash, display_name, age, occupation.strip() if occupation else "", role, session_token, verification_token))
-    user_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return user_id
 
-def update_user_password(user_id: int, password_hash: str):
-    conn = get_db_connection()
-    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
-    conn.commit()
-    conn.close()
-
-def store_refresh_token(user_id: int, token: str, expires_at):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    exp_str = expires_at.isoformat() if hasattr(expires_at, 'isoformat') else str(expires_at)
-    cursor.execute("""
-        INSERT INTO refresh_tokens (user_id, token, expires_at)
-        VALUES (?, ?, ?)
-    """, (user_id, token, exp_str))
-    conn.commit()
-    conn.close()
-
-def get_valid_refresh_token(token: str):
+def get_user_by_token(token: str) -> Optional[Dict[str, Any]]:
     if not token:
         return None
-    conn = get_db_connection()
-    row = conn.execute("""
-        SELECT * FROM refresh_tokens 
-        WHERE token = ? AND revoked = 0 AND expires_at > CURRENT_TIMESTAMP
-    """, (token,)).fetchone()
-    conn.close()
-    return dict(row) if row else None
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.session_token == token.strip()).first()
+        return user.to_dict() if user else None
+
+
+def create_user(name: str, age: int, occupation: str, session_token: str = None) -> int:
+    if not session_token:
+        session_token = secrets.token_hex(24)
+    with SessionLocal() as db:
+        user = User(
+            name=name.strip(),
+            age=age,
+            occupation=occupation.strip() if occupation else "",
+            session_token=session_token,
+            role="user",
+            is_guest=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user.id
+
+
+def create_auth_user(
+    email: str,
+    password_hash: str,
+    name: str = "",
+    age: Optional[int] = 20,
+    occupation: str = "",
+    role: str = "user",
+    verification_token: Optional[str] = None,
+) -> int:
+    clean_email = email.strip().lower()
+    display_name = name.strip() if name and name.strip() else clean_email.split("@")[0]
+    session_token = secrets.token_hex(24)
+    with SessionLocal() as db:
+        user = User(
+            email=clean_email,
+            password_hash=password_hash,
+            name=display_name,
+            age=age,
+            occupation=occupation.strip() if occupation else "",
+            role=role,
+            is_guest=False,
+            session_token=session_token,
+            verification_token=verification_token,
+            is_verified=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user.id
+
+
+def create_guest_user(name: str = "Guest") -> int:
+    """Creates an isolated temporary guest account expiring in 24 hours."""
+    purge_expired_guest_users()
+    session_token = secrets.token_hex(24)
+    expires_at = datetime.utcnow() + timedelta(hours=24)
+    unique_suffix = secrets.token_hex(6)
+    with SessionLocal() as db:
+        user = User(
+            name=name,
+            age=None,
+            occupation="",
+            email=f"guest_{unique_suffix}@guest.local",
+            password_hash=None,
+            role="guest",
+            is_guest=True,
+            guest_expires_at=expires_at,
+            session_token=session_token,
+            is_verified=False,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user.id
+
+
+def purge_expired_guest_users() -> int:
+    """Deletes expired temporary guest accounts and cascades all their associated data."""
+    now = datetime.utcnow()
+    with SessionLocal() as db:
+        expired = (
+            db.query(User)
+            .filter(User.is_guest.is_(True), User.guest_expires_at < now)
+            .all()
+        )
+        count = len(expired)
+        for u in expired:
+            db.delete(u)
+        if count:
+            db.commit()
+        return count
+
+
+def update_user(user_id: int, name: str, age: Optional[int], occupation: str):
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            user.name = name
+            user.age = age
+            user.occupation = occupation
+            db.commit()
+
+
+def update_user_password(user_id: int, password_hash: str):
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            user.password_hash = password_hash
+            db.commit()
+
+
+def delete_user_profile(user_id: int):
+    """Cascades deletion across all user records (sessions, messages, moods, plans, favorites, tokens)."""
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            db.delete(user)
+            db.commit()
+
+
+# ==========================================
+# Refresh Tokens & Verification / Reset
+# ==========================================
+def store_refresh_token(user_id: int, token: str, expires_at: datetime):
+    with SessionLocal() as db:
+        rt = RefreshToken(
+            user_id=user_id,
+            token=token,
+            expires_at=expires_at,
+            revoked=0,
+        )
+        db.add(rt)
+        db.commit()
+
+
+def get_valid_refresh_token(token: str) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    now = datetime.utcnow()
+    with SessionLocal() as db:
+        rt = (
+            db.query(RefreshToken)
+            .filter(
+                RefreshToken.token == token,
+                RefreshToken.revoked == 0,
+                RefreshToken.expires_at > now,
+            )
+            .first()
+        )
+        return rt.to_dict() if rt else None
+
 
 def revoke_refresh_token(token: str):
-    conn = get_db_connection()
-    conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE token = ?", (token,))
-    conn.commit()
-    conn.close()
+    with SessionLocal() as db:
+        rt = db.query(RefreshToken).filter(RefreshToken.token == token).first()
+        if rt:
+            rt.revoked = 1
+            db.commit()
+
 
 def revoke_all_user_refresh_tokens(user_id: int):
-    conn = get_db_connection()
-    conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?", (user_id,))
-    conn.commit()
-    conn.close()
+    with SessionLocal() as db:
+        db.query(RefreshToken).filter(RefreshToken.user_id == user_id).update(
+            {"revoked": 1}
+        )
+        db.commit()
 
-def set_reset_token(user_id: int, reset_token: str, expires_at):
-    conn = get_db_connection()
-    exp_str = expires_at.isoformat() if hasattr(expires_at, 'isoformat') else str(expires_at)
-    conn.execute("""
-        UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?
-    """, (reset_token, exp_str, user_id))
-    conn.commit()
-    conn.close()
 
-def get_user_by_reset_token(reset_token: str):
+def set_reset_token(user_id: int, reset_token: str, expires_at: datetime):
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            user.reset_token = reset_token
+            user.reset_token_expires = expires_at
+            db.commit()
+
+
+def get_user_by_reset_token(reset_token: str) -> Optional[Dict[str, Any]]:
     if not reset_token:
         return None
-    conn = get_db_connection()
-    user = conn.execute("""
-        SELECT * FROM users WHERE reset_token = ? AND reset_token_expires > CURRENT_TIMESTAMP
-    """, (reset_token,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
+    now = datetime.utcnow()
+    with SessionLocal() as db:
+        user = (
+            db.query(User)
+            .filter(User.reset_token == reset_token, User.reset_token_expires > now)
+            .first()
+        )
+        return user.to_dict() if user else None
+
 
 def clear_reset_token(user_id: int):
-    conn = get_db_connection()
-    conn.execute("UPDATE users SET reset_token = NULL, reset_token_expires = NULL WHERE id = ?", (user_id,))
-    conn.commit()
-    conn.close()
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            user.reset_token = None
+            user.reset_token_expires = None
+            db.commit()
+
 
 def verify_user_email(token: str) -> bool:
     if not token:
         return False
-    conn = get_db_connection()
-    user = conn.execute("SELECT id FROM users WHERE verification_token = ?", (token,)).fetchone()
-    if user:
-        conn.execute("UPDATE users SET is_verified = 1, verification_token = NULL WHERE id = ?", (user['id'],))
-        conn.commit()
-        conn.close()
-        return True
-    conn.close()
-    return False
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.verification_token == token).first()
+        if user:
+            user.is_verified = True
+            user.verification_token = None
+            db.commit()
+            return True
+        return False
 
-def import_guest_messages_to_conversation(user_id: int, guest_messages: list, title: str = None) -> int:
+
+# ==========================================
+# Chat Sessions & Messages
+# ==========================================
+def create_conversation(user_id: int, title: str) -> int:
+    with SessionLocal() as db:
+        cs = ChatSession(user_id=user_id, title=title[:200])
+        db.add(cs)
+        db.commit()
+        db.refresh(cs)
+        return cs.id
+
+
+def get_conversations(user_id: int, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    with SessionLocal() as db:
+        rows = (
+            db.query(ChatSession)
+            .filter(ChatSession.user_id == user_id)
+            .order_by(ChatSession.pinned.desc(), ChatSession.created_at.desc(), ChatSession.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+        return [r.to_dict() for r in rows]
+
+
+def count_conversations(user_id: int) -> int:
+    with SessionLocal() as db:
+        return db.query(ChatSession).filter(ChatSession.user_id == user_id).count()
+
+
+def get_conversation(conversation_id: int) -> Optional[Dict[str, Any]]:
+    with SessionLocal() as db:
+        row = db.query(ChatSession).filter(ChatSession.id == conversation_id).first()
+        return row.to_dict() if row else None
+
+
+def delete_conversation(conversation_id: int):
+    with SessionLocal() as db:
+        row = db.query(ChatSession).filter(ChatSession.id == conversation_id).first()
+        if row:
+            db.delete(row)
+            db.commit()
+
+
+def rename_conversation(conversation_id: int, new_title: str):
+    with SessionLocal() as db:
+        row = db.query(ChatSession).filter(ChatSession.id == conversation_id).first()
+        if row:
+            row.title = new_title[:200]
+            db.commit()
+
+
+def toggle_pin_conversation(conversation_id: int) -> bool:
+    with SessionLocal() as db:
+        row = db.query(ChatSession).filter(ChatSession.id == conversation_id).first()
+        if not row:
+            return False
+        row.pinned = 1 if row.pinned == 0 else 0
+        db.commit()
+        return row.pinned == 1
+
+
+def get_conversation_messages(conversation_id: int, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    with SessionLocal() as db:
+        q = (
+            db.query(Message)
+            .filter(Message.session_id == conversation_id)
+            .order_by(Message.id.asc())
+        )
+        rows = q.all()
+        if limit and len(rows) > limit:
+            rows = rows[-limit:]
+        return [r.to_dict() for r in rows]
+
+
+def add_message(conversation_id: int, role: str, content: str, emotion: Optional[str] = None) -> int:
+    with SessionLocal() as db:
+        msg = Message(
+            session_id=conversation_id,
+            role=role,
+            content=content,
+            emotion=emotion,
+        )
+        db.add(msg)
+        db.commit()
+        db.refresh(msg)
+        return msg.id
+
+
+# ==========================================
+# Mood Operations
+# ==========================================
+def log_mood(
+    user_id: int,
+    mood: str,
+    stress_level: int,
+    anxiety_level: int,
+    energy_level: int,
+    sleep_hours: float,
+    trigger: str,
+    notes: str,
+) -> int:
+    with SessionLocal() as db:
+        entry = Mood(
+            user_id=user_id,
+            mood=mood,
+            stress_level=stress_level,
+            anxiety_level=anxiety_level,
+            energy_level=energy_level,
+            sleep_hours=sleep_hours,
+            trigger=trigger,
+            notes=notes,
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return entry.id
+
+
+def log_auto_mood(user_id: int, conversation_id: int, emotion: str, wellness_score: int) -> int:
+    with SessionLocal() as db:
+        entry = Mood(
+            user_id=user_id,
+            session_id=conversation_id,
+            emotion=emotion,
+            mood=emotion,
+            wellness_score=wellness_score,
+            stress_level=0,
+            anxiety_level=0,
+            energy_level=0,
+            sleep_hours=0.0,
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return entry.id
+
+
+def get_mood_logs(user_id: int, days: int = 30) -> List[Dict[str, Any]]:
+    with SessionLocal() as db:
+        rows = (
+            db.query(Mood)
+            .filter(Mood.user_id == user_id)
+            .order_by(Mood.created_at.desc(), Mood.id.desc())
+            .limit(days)
+            .all()
+        )
+        logs = [r.to_dict() for r in rows]
+        logs.reverse()
+        return logs
+
+
+def count_sleep_mention_sessions(user_id: int) -> int:
+    with SessionLocal() as db:
+        return (
+            db.query(func.count(func.distinct(Message.session_id)))
+            .join(ChatSession, Message.session_id == ChatSession.id)
+            .filter(
+                ChatSession.user_id == user_id,
+                or_(
+                    Message.content.ilike("%sleep%"),
+                    Message.content.ilike("%insomnia%"),
+                    Message.content.ilike("%tired%"),
+                    Message.content.ilike("%wake up%"),
+                ),
+            )
+            .scalar()
+            or 0
+        )
+
+
+# ==========================================
+# Wellness Plans
+# ==========================================
+def create_wellness_plan(user_id: int, plan_type: str, title: str, description: str, tasks: list) -> int:
+    tasks_json = json.dumps(tasks)
+    with SessionLocal() as db:
+        plan = Plan(
+            user_id=user_id,
+            type=plan_type,
+            title=title,
+            description=description,
+            tasks_json=tasks_json,
+            progress=0.0,
+            completed=0,
+        )
+        db.add(plan)
+        db.commit()
+        db.refresh(plan)
+        return plan.id
+
+
+def get_wellness_plans(user_id: int) -> List[Dict[str, Any]]:
+    with SessionLocal() as db:
+        rows = (
+            db.query(Plan)
+            .filter(Plan.user_id == user_id)
+            .order_by(Plan.created_at.desc(), Plan.id.desc())
+            .all()
+        )
+        return [r.to_dict() for r in rows]
+
+
+def get_wellness_plan(plan_id: int) -> Optional[Dict[str, Any]]:
+    with SessionLocal() as db:
+        row = db.query(Plan).filter(Plan.id == plan_id).first()
+        return row.to_dict() if row else None
+
+
+def update_wellness_plan(plan_id: int, tasks: list, progress: float, completed: int):
+    tasks_json = json.dumps(tasks)
+    with SessionLocal() as db:
+        row = db.query(Plan).filter(Plan.id == plan_id).first()
+        if row:
+            row.tasks_json = tasks_json
+            row.progress = progress
+            row.completed = completed
+            db.commit()
+
+
+def delete_wellness_plan(plan_id: int):
+    with SessionLocal() as db:
+        row = db.query(Plan).filter(Plan.id == plan_id).first()
+        if row:
+            db.delete(row)
+            db.commit()
+
+
+# ==========================================
+# Favorites
+# ==========================================
+def add_favorite(user_id: int, fav_type: str, content: str) -> int:
+    with SessionLocal() as db:
+        fav = Favorite(user_id=user_id, type=fav_type, content=content)
+        db.add(fav)
+        db.commit()
+        db.refresh(fav)
+        return fav.id
+
+
+def get_favorites(user_id: int) -> List[Dict[str, Any]]:
+    with SessionLocal() as db:
+        rows = (
+            db.query(Favorite)
+            .filter(Favorite.user_id == user_id)
+            .order_by(Favorite.saved_at.desc(), Favorite.id.desc())
+            .all()
+        )
+        return [r.to_dict() for r in rows]
+
+
+def get_favorite(fav_id: int) -> Optional[Dict[str, Any]]:
+    with SessionLocal() as db:
+        row = db.query(Favorite).filter(Favorite.id == fav_id).first()
+        return row.to_dict() if row else None
+
+
+def delete_favorite(fav_id: int):
+    with SessionLocal() as db:
+        row = db.query(Favorite).filter(Favorite.id == fav_id).first()
+        if row:
+            db.delete(row)
+            db.commit()
+
+
+# ==========================================
+# Export Data
+# ==========================================
+def export_user_data(user_id: int) -> Optional[Dict[str, Any]]:
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            return None
+
+        profile = user.to_dict()
+        # Strip sensitive credential fields from export
+        profile.pop("password_hash", None)
+        profile.pop("reset_token", None)
+        profile.pop("verification_token", None)
+
+        data = {
+            "profile": profile,
+            "conversations": [],
+            "mood_logs": [],
+            "wellness_plans": [],
+            "favorites": [],
+        }
+
+        convs = (
+            db.query(ChatSession)
+            .filter(ChatSession.user_id == user_id)
+            .order_by(ChatSession.created_at.asc())
+            .all()
+        )
+        for conv in convs:
+            conv_dict = conv.to_dict()
+            msgs = (
+                db.query(Message)
+                .filter(Message.session_id == conv.id)
+                .order_by(Message.id.asc())
+                .all()
+            )
+            conv_dict["messages"] = [m.to_dict() for m in msgs]
+            data["conversations"].append(conv_dict)
+
+        moods = (
+            db.query(Mood)
+            .filter(Mood.user_id == user_id)
+            .order_by(Mood.created_at.asc())
+            .all()
+        )
+        data["mood_logs"] = [m.to_dict() for m in moods]
+
+        plans = db.query(Plan).filter(Plan.user_id == user_id).all()
+        data["wellness_plans"] = [p.to_dict() for p in plans]
+
+        favs = db.query(Favorite).filter(Favorite.user_id == user_id).all()
+        data["favorites"] = [f.to_dict() for f in favs]
+
+        return data
+
+
+# ==========================================
+# Conversation States
+# ==========================================
+def get_conversation_state(conversation_id: int) -> Optional[Dict[str, Any]]:
+    with SessionLocal() as db:
+        row = (
+            db.query(ConversationState)
+            .filter(ConversationState.session_id == conversation_id)
+            .first()
+        )
+        return row.to_dict() if row else None
+
+
+def save_conversation_state(
+    conversation_id: int,
+    current_topic: str,
+    current_emotion: str,
+    conversation_stage: int,
+):
+    with SessionLocal() as db:
+        row = (
+            db.query(ConversationState)
+            .filter(ConversationState.session_id == conversation_id)
+            .first()
+        )
+        if row:
+            row.current_topic = current_topic
+            row.current_emotion = current_emotion
+            row.conversation_stage = conversation_stage
+            row.updated_at = datetime.utcnow()
+        else:
+            row = ConversationState(
+                session_id=conversation_id,
+                current_topic=current_topic,
+                current_emotion=current_emotion,
+                conversation_stage=conversation_stage,
+            )
+            db.add(row)
+        db.commit()
+
+
+def import_guest_messages_to_conversation(user_id: int, guest_messages: list, title: str = None) -> Optional[int]:
     if not guest_messages:
         return None
-    if not title:
-        title = "Imported Guest Session"
-    conv_id = create_conversation(user_id, title)
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    for msg in guest_messages:
-        role = msg.get("role", "user")
-        content = msg.get("content", "")
-        if content:
-            cursor.execute("INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)", (conv_id, role, content))
-    conn.commit()
-    conn.close()
+    conv_id = create_conversation(user_id, title or "Imported Guest Session")
+    with SessionLocal() as db:
+        for msg in guest_messages:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if content:
+                db.add(Message(session_id=conv_id, role=role, content=content))
+        db.commit()
     return conv_id
-

@@ -43,20 +43,21 @@ def test_guest_chat_leaves_zero_rows_in_database():
     guest_sid = f"guest_zero_db_{uuid.uuid4().hex[:8]}"
     headers = {"X-Guest-Session-Id": guest_sid}
 
-    conn = db.get_db_connection()
-    count_msgs_before = conn.execute("SELECT COUNT(*) as c FROM messages").fetchone()["c"]
-    count_convs_before = conn.execute("SELECT COUNT(*) as c FROM conversations").fetchone()["c"]
-    count_moods_before = conn.execute("SELECT COUNT(*) as c FROM mood_logs").fetchone()["c"]
-    conn.close()
+    from database.session import SessionLocal
+    from database.models import Message, ChatSession, Mood
+
+    with SessionLocal() as s:
+        count_msgs_before = s.query(Message).count()
+        count_convs_before = s.query(ChatSession).count()
+        count_moods_before = s.query(Mood).count()
 
     res = client.post("/api/chat/message", json={"message": "I feel slightly overwhelmed with work."}, headers=headers)
     assert res.status_code == 200
 
-    conn = db.get_db_connection()
-    count_msgs_after = conn.execute("SELECT COUNT(*) as c FROM messages").fetchone()["c"]
-    count_convs_after = conn.execute("SELECT COUNT(*) as c FROM conversations").fetchone()["c"]
-    count_moods_after = conn.execute("SELECT COUNT(*) as c FROM mood_logs").fetchone()["c"]
-    conn.close()
+    with SessionLocal() as s:
+        count_msgs_after = s.query(Message).count()
+        count_convs_after = s.query(ChatSession).count()
+        count_moods_after = s.query(Mood).count()
 
     assert count_msgs_after == count_msgs_before, "Guest messages MUST NOT be stored in DB."
     assert count_convs_after == count_convs_before, "Guest conversations MUST NOT be stored in DB."
