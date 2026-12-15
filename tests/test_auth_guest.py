@@ -285,3 +285,112 @@ def test_auth_login_rate_limiting():
         res = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "WrongPassword1"})
         statuses.append(res.status_code)
     assert 429 in statuses
+
+
+def test_password_over_72_bytes_rejected():
+    client = TestClient(app)
+    long_pw = "A1" + ("x" * 71)  # 73 bytes
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "name": "LongPass",
+            "age": 25,
+            "occupation": "Dev",
+            "email": f"long_{uuid.uuid4().hex[:8]}@example.com",
+            "password": long_pw,
+        },
+    )
+    assert res.status_code == 400
+    assert "72 bytes" in res.json()["detail"]
+
+    # Multi-byte UTF-8 exceeding 72 bytes also rejected
+    utf8_pw = "A1" + ("é" * 36)  # 2 + 72 = 74 UTF-8 bytes
+    res2 = client.post(
+        "/api/auth/register",
+        json={
+            "name": "UtfPass",
+            "age": 25,
+            "occupation": "Dev",
+            "email": f"utf_{uuid.uuid4().hex[:8]}@example.com",
+            "password": utf8_pw,
+        },
+    )
+    assert res2.status_code == 400
+
+
+def test_jwt_secret_fails_fast_in_production(monkeypatch):
+    from utils.security import validate_jwt_config
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    with pytest.raises(RuntimeError):
+        validate_jwt_config()
+
+    monkeypatch.setenv("JWT_SECRET", "too-short-secret")
+    with pytest.raises(RuntimeError):
+        validate_jwt_config()
+
+    monkeypatch.setenv("JWT_SECRET", "a" * 32)
+    assert validate_jwt_config() == "a" * 32
+
+
+def test_refresh_token_hashed_and_reuse_revokes_whole_chain():
+    client = TestClient(app)
+    email = f"chain_{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"name": "ChainUser", "age": 26, "occupation": "Ops", "email": email, "password": "StrongPass123"},
+    )
+    assert reg.status_code == 200
+    uid = reg.json()["user"]["id"]
+    r1 = client.cookies.get("refresh_token")
+    assert r1 is not None
+
+    # Plaintext token must NEVER exist in DB; only its SHA-256 hash exists
+    from utils.security import hash_token
+    with SessionLocal() as s:
+        rows = s.query(RefreshToken).filter(RefreshToken.user_id == uid).all()
+        assert len(rows) == 1
+        assert rows[0].token != r1
+        assert rows[0].token == hash_token(r1)
+
+    # Normal rotation: R1 -> R2
+    ref1 = client.post("/api/auth/refresh")
+    assert ref1.status_code == 200
+    r2 = client.cookies.get("refresh_token")
+    assert r2 and r2 != r1
+
+    # Attacker replays revoked R1 -> rejected with 401 AND revokes whole chain (including R2!)
+    replay_client = TestClient(app)
+    replay_res = replay_client.post("/api/auth/refresh", cookies={"refresh_token": r1})
+    assert replay_res.status_code == 401
+    assert "reuse" in replay_res.json()["detail"].lower()
+
+    # Legitimate user with R2 is now also rejected because entire chain was revoked
+    legit_after = client.post("/api/auth/refresh", cookies={"refresh_token": r2})
+    assert legit_after.status_code == 401
+
+
+def test_demo_rate_limit_keys_on_first_x_forwarded_for_ip():
+    client = TestClient(app)
+    # 10 allowed calls from IP 203.0.113.10 behind Vercel proxy
+    for i in range(10):
+        r = client.post(
+            "/api/auth/demo",
+            headers={"X-Forwarded-For": "203.0.113.10, 10.0.0.1"},
+        )
+        assert r.status_code == 200, f"Request {i} unexpectedly failed: {r.text}"
+
+    # 11th call from same first X-Forwarded-For IP is rate limited
+    blocked = client.post(
+        "/api/auth/demo",
+        headers={"X-Forwarded-For": "203.0.113.10, 10.0.0.2"},
+    )
+    assert blocked.status_code == 429
+
+    # Different client IP in X-Forwarded-For is NOT blocked
+    other_ip = client.post(
+        "/api/auth/demo",
+        headers={"X-Forwarded-For": "203.0.113.99, 10.0.0.1"},
+    )
+    assert other_ip.status_code == 200

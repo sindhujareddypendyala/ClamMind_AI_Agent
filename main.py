@@ -9,9 +9,13 @@ from slowapi.errors import RateLimitExceeded
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from utils.limiter import limiter
+from utils.security import validate_jwt_config
 import utils.logging_config  # noqa: F401 - initialize structured metadata logging
 from database.db_manager import init_db, purge_expired_guest_users
 from routers import auth, chat, mood, plans, favorites, voice
+
+# Fail fast in production if JWT_SECRET is missing or weak
+validate_jwt_config()
 
 app = FastAPI(
     title="CalmMind AI API",

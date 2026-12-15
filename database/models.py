@@ -250,7 +250,8 @@ class RefreshToken(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    token = Column(String(255), unique=True, index=True, nullable=False)
+    token = Column(String(255), unique=True, index=True, nullable=False)  # SHA-256 hash
+    family_id = Column(String(64), index=True, nullable=True)
     expires_at = Column(DateTime, nullable=False)
     revoked = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -262,6 +263,7 @@ class RefreshToken(Base):
             "id": self.id,
             "user_id": self.user_id,
             "token": self.token,
+            "family_id": self.family_id,
             "expires_at": _fmt_dt(self.expires_at),
             "revoked": self.revoked,
             "created_at": _fmt_dt(self.created_at),

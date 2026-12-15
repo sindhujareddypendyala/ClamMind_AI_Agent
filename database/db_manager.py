@@ -171,27 +171,45 @@ def delete_user_profile(user_id: int):
 # ==========================================
 # Refresh Tokens & Verification / Reset
 # ==========================================
-def store_refresh_token(user_id: int, token: str, expires_at: datetime):
+def store_refresh_token(user_id: int, token: str, expires_at: datetime, family_id: Optional[str] = None):
+    from utils.security import hash_token, generate_secure_token
+    token_digest = hash_token(token)
+    fam = family_id or generate_secure_token(16)
     with SessionLocal() as db:
         rt = RefreshToken(
             user_id=user_id,
-            token=token,
+            token=token_digest,
+            family_id=fam,
             expires_at=expires_at,
             revoked=0,
         )
         db.add(rt)
         db.commit()
+    return fam
+
+
+def get_refresh_token_record(token: str) -> Optional[Dict[str, Any]]:
+    """Looks up a refresh token by its SHA-256 hash (including revoked records for reuse detection)."""
+    if not token:
+        return None
+    from utils.security import hash_token
+    token_digest = hash_token(token)
+    with SessionLocal() as db:
+        rt = db.query(RefreshToken).filter(RefreshToken.token == token_digest).first()
+        return rt.to_dict() if rt else None
 
 
 def get_valid_refresh_token(token: str) -> Optional[Dict[str, Any]]:
     if not token:
         return None
+    from utils.security import hash_token
+    token_digest = hash_token(token)
     now = datetime.utcnow()
     with SessionLocal() as db:
         rt = (
             db.query(RefreshToken)
             .filter(
-                RefreshToken.token == token,
+                RefreshToken.token == token_digest,
                 RefreshToken.revoked == 0,
                 RefreshToken.expires_at > now,
             )
@@ -201,11 +219,27 @@ def get_valid_refresh_token(token: str) -> Optional[Dict[str, Any]]:
 
 
 def revoke_refresh_token(token: str):
+    from utils.security import hash_token
+    token_digest = hash_token(token)
     with SessionLocal() as db:
-        rt = db.query(RefreshToken).filter(RefreshToken.token == token).first()
+        rt = db.query(RefreshToken).filter(RefreshToken.token == token_digest).first()
         if rt:
             rt.revoked = 1
             db.commit()
+
+
+def revoke_refresh_token_family(family_id: Optional[str], user_id: Optional[int] = None):
+    """Revokes all refresh tokens belonging to a compromised token family (and user fallback)."""
+    with SessionLocal() as db:
+        if family_id:
+            db.query(RefreshToken).filter(RefreshToken.family_id == family_id).update(
+                {"revoked": 1}
+            )
+        elif user_id:
+            db.query(RefreshToken).filter(RefreshToken.user_id == user_id).update(
+                {"revoked": 1}
+            )
+        db.commit()
 
 
 def revoke_all_user_refresh_tokens(user_id: int):

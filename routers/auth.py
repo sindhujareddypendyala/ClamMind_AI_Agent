@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 import database.db_manager as db
 from utils.auth import require_user, get_current_user_id
-from utils.limiter import limiter
+from utils.limiter import limiter, get_client_ip
 from utils.logging_config import log_auth_event
 from utils.security import (
     get_password_hash,
@@ -192,7 +192,7 @@ def login(request: Request, data: LoginSchema, response: Response):
 
 
 @router.post("/demo")
-@limiter.limit("10/minute")
+@limiter.limit("10/minute", key_func=get_client_ip)
 def create_demo_account(request: Request, response: Response):
     """
     Creates an isolated temporary guest account (is_guest=True, auto-purged after 24h)
@@ -219,17 +219,41 @@ def create_demo_account(request: Request, response: Response):
 
 
 @router.post("/refresh")
-@limiter.limit("30/minute")
+@limiter.limit("30/minute", key_func=get_client_ip)
 def refresh_token_endpoint(request: Request, response: Response):
     token = request.cookies.get("refresh_token")
     if not token:
         raise HTTPException(status_code=401, detail="Refresh token cookie required.")
 
-    token_record = db.get_valid_refresh_token(token)
+    token_record = db.get_refresh_token_record(token)
     if not token_record:
         _clear_refresh_cookie(response, request)
         log_auth_event("refresh", status="error", error_type="invalid_refresh_token")
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token.")
+
+    # Reuse detection: reusing a revoked token compromises the whole family chain
+    if token_record.get("revoked"):
+        db.revoke_refresh_token_family(token_record.get("family_id"), token_record.get("user_id"))
+        _clear_refresh_cookie(response, request)
+        log_auth_event(
+            "refresh",
+            user_id=token_record.get("user_id"),
+            status="error",
+            error_type="refresh_token_reuse_detected",
+        )
+        raise HTTPException(status_code=401, detail="Refresh token reuse detected. Please log in again.")
+
+    # Expiry check
+    if token_record.get("expires_at"):
+        try:
+            exp_dt = datetime.strptime(token_record["expires_at"], "%Y-%m-%d %H:%M:%S")
+            if exp_dt <= datetime.utcnow():
+                db.revoke_refresh_token(token)
+                _clear_refresh_cookie(response, request)
+                log_auth_event("refresh", user_id=token_record.get("user_id"), status="error", error_type="expired_refresh_token")
+                raise HTTPException(status_code=401, detail="Invalid or expired refresh token.")
+        except ValueError:
+            pass
 
     user = db.get_user_by_id(token_record["user_id"])
     if not user:
@@ -247,13 +271,18 @@ def refresh_token_endpoint(request: Request, response: Response):
         except ValueError:
             pass
 
-    # Rotate refresh token
+    # Rotate refresh token within the same family chain
     db.revoke_refresh_token(token)
     new_refresh_token = generate_secure_token(32)
     refresh_exp = datetime.utcnow() + (
         timedelta(hours=24) if user.get("is_guest") else timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     )
-    db.store_refresh_token(user["id"], new_refresh_token, refresh_exp)
+    db.store_refresh_token(
+        user["id"],
+        new_refresh_token,
+        refresh_exp,
+        family_id=token_record.get("family_id"),
+    )
 
     new_access_token = create_access_token({"sub": str(user["id"]), "role": user.get("role", "user")})
     _set_refresh_cookie(response, request, new_refresh_token)
@@ -271,7 +300,11 @@ def refresh_token_endpoint(request: Request, response: Response):
 def logout(request: Request, response: Response):
     token = request.cookies.get("refresh_token")
     if token:
-        db.revoke_refresh_token(token)
+        rec = db.get_refresh_token_record(token)
+        if rec:
+            db.revoke_refresh_token_family(rec.get("family_id"), rec.get("user_id"))
+        else:
+            db.revoke_refresh_token(token)
     _clear_refresh_cookie(response, request)
     log_auth_event("logout", status="ok")
     return {"status": "success", "message": "Logged out successfully."}
