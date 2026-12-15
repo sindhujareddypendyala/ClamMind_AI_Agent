@@ -14,6 +14,7 @@ export default function MoodTracker({ user, setActivePage }) {
   const [logs, setLogs] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [trendTab, setTrendTab] = useState('daily'); // 'daily', 'weekly', 'monthly', 'manual'
 
@@ -34,11 +35,13 @@ export default function MoodTracker({ user, setActivePage }) {
   const fetchLogs = async () => {
     try {
       setLoading(true);
+      setFetchError('');
       const data = await moodAPI.getMoodLogs(30);
       setLogs(data.logs || []);
       setAnalytics(data.analytics || null);
     } catch (err) {
       console.error('Error fetching logs:', err);
+      setFetchError('Could not load mood analytics. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -401,6 +404,17 @@ export default function MoodTracker({ user, setActivePage }) {
               {loading ? (
                 <div className="h-full flex items-center justify-center">
                   <Loader2 className="animate-spin text-primaryGreen" size={24} />
+                </div>
+              ) : fetchError ? (
+                <div className="h-full flex flex-col items-center justify-center text-center gap-2">
+                  <AlertCircle size={28} className="text-red-500" />
+                  <p className="text-xs text-red-600">{fetchError}</p>
+                  <button
+                    onClick={fetchLogs}
+                    className="px-4 py-1.5 rounded-xl bg-primaryGreen text-white text-xs font-semibold hover:bg-darkGreen"
+                  >
+                    Retry
+                  </button>
                 </div>
               ) : logs.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">

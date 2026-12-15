@@ -1,57 +1,95 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  MessageSquare, Calendar, LineChart, Wind, Sparkles, Star, 
-  User, Download, LogOut, Plus, Trash2, Edit2, Pin, Check, X, Menu, Lock, LogIn
+import {
+  MessageSquare,
+  Calendar,
+  LineChart,
+  Wind,
+  Sparkles,
+  Star,
+  User,
+  Download,
+  LogOut,
+  Plus,
+  Trash2,
+  Edit2,
+  Pin,
+  Check,
+  X,
+  Menu,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { chatAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
-export default function Sidebar({ 
-  activePage, 
-  setActivePage, 
-  currentConversationId, 
-  setCurrentConversationId, 
+const PAGE_SIZE = 20;
+
+export default function Sidebar({
+  activePage,
+  setActivePage,
+  currentConversationId,
+  setCurrentConversationId,
   refreshTrigger,
-  setRefreshTrigger
+  setRefreshTrigger,
 }) {
-  const { user, isGuest, logout, promptAuth } = useAuth();
+  const { user, logout } = useAuth();
   const [conversations, setConversations] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [listError, setListError] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [editTitle, setEditTitle] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    if (!isGuest && user) {
-      fetchConversations();
+    if (user) {
+      fetchConversations(true);
     } else {
       setConversations([]);
+      setHasMore(false);
     }
-  }, [user, isGuest, refreshTrigger]);
+  }, [user, refreshTrigger]);
 
-  const fetchConversations = async () => {
+  const fetchConversations = async (reset = true) => {
+    const offset = reset ? 0 : conversations.length;
     try {
-      const data = await chatAPI.getConversations();
-      setConversations(data);
+      if (reset) {
+        setLoadingList(true);
+      } else {
+        setLoadingMore(true);
+      }
+      setListError('');
+      const { sessions, hasMore: more } = await chatAPI.getConversations(PAGE_SIZE, offset);
+      if (reset) {
+        setConversations(sessions);
+      } else {
+        setConversations((prev) => {
+          const existingIds = new Set(prev.map((c) => c.id));
+          const merged = [...prev];
+          sessions.forEach((s) => {
+            if (!existingIds.has(s.id)) merged.push(s);
+          });
+          return merged;
+        });
+      }
+      setHasMore(more);
     } catch (err) {
       console.error('Error fetching conversations:', err);
+      setListError('Could not load chat history.');
+    } finally {
+      setLoadingList(false);
+      setLoadingMore(false);
     }
   };
 
   const handleNewChat = async () => {
-    if (isGuest) {
-      // For guests, reset current conversation id to start fresh chat view
-      setCurrentConversationId(null);
-      setActivePage('chat');
-      setMobileOpen(false);
-      return;
-    }
-
     try {
       const data = await chatAPI.createConversation();
       if (data.status === 'success') {
         setCurrentConversationId(data.conversation.id);
         setActivePage('chat');
-        setRefreshTrigger(prev => prev + 1);
+        setRefreshTrigger((prev) => prev + 1);
         setMobileOpen(false);
       }
     } catch (err) {
@@ -67,7 +105,7 @@ export default function Sidebar({
         if (currentConversationId === id) {
           setCurrentConversationId(null);
         }
-        setRefreshTrigger(prev => prev + 1);
+        setRefreshTrigger((prev) => prev + 1);
       } catch (err) {
         console.error('Error deleting conversation:', err);
       }
@@ -78,7 +116,7 @@ export default function Sidebar({
     e.stopPropagation();
     try {
       await chatAPI.pinConversation(id);
-      setRefreshTrigger(prev => prev + 1);
+      setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
       console.error('Error pinning conversation:', err);
     }
@@ -96,21 +134,20 @@ export default function Sidebar({
     try {
       await chatAPI.renameConversation(id, editTitle.trim());
       setEditingId(null);
-      setRefreshTrigger(prev => prev + 1);
+      setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
       console.error('Error renaming conversation:', err);
     }
   };
 
   const getGroupedConversations = () => {
-    const pinned = conversations.filter(c => c.pinned === 1);
-    const unpinned = conversations.filter(c => c.pinned !== 1);
+    const pinned = conversations.filter((c) => c.pinned === 1);
+    const unpinned = conversations.filter((c) => c.pinned !== 1);
 
     const groups = {
       Today: [],
       Yesterday: [],
-      'Last 7 Days': [],
-      Older: [],
+      Earlier: [],
     };
 
     const today = new Date();
@@ -119,19 +156,19 @@ export default function Sidebar({
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
 
-    const sevenDaysAgo = new Date(today);
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-
-    unpinned.forEach(conv => {
-      const convDate = new Date(conv.created_at.replace(' ', 'T'));
-      if (convDate >= today) {
-        groups.Today.push(conv);
-      } else if (convDate >= yesterday) {
-        groups.Yesterday.push(conv);
-      } else if (convDate >= sevenDaysAgo) {
-        groups['Last 7 Days'].push(conv);
+    unpinned.forEach((conv) => {
+      const dateStr = (conv.created_at || '').replace(' ', 'T');
+      const convDate = new Date(dateStr);
+      if (!isNaN(convDate.getTime())) {
+        if (convDate >= today) {
+          groups.Today.push(conv);
+        } else if (convDate >= yesterday) {
+          groups.Yesterday.push(conv);
+        } else {
+          groups.Earlier.push(conv);
+        }
       } else {
-        groups.Older.push(conv);
+        groups.Earlier.push(conv);
       }
     });
 
@@ -147,19 +184,15 @@ export default function Sidebar({
   };
 
   const navItems = [
-    { id: 'chat', label: 'AI Companion', icon: MessageSquare, requiresAuth: false },
-    { id: 'planner', label: 'Wellness Planner', icon: Calendar, requiresAuth: true },
-    { id: 'tracker', label: 'Mood Tracker', icon: LineChart, requiresAuth: true },
-    { id: 'exercises', label: 'Wellness Exercises', icon: Wind, requiresAuth: true },
-    { id: 'prediction', label: 'Mood Prediction', icon: Sparkles, requiresAuth: true },
-    { id: 'favorites', label: 'Favorites', icon: Star, requiresAuth: true },
+    { id: 'chat', label: 'AI Companion', icon: MessageSquare },
+    { id: 'planner', label: 'Wellness Planner', icon: Calendar },
+    { id: 'tracker', label: 'Mood Tracker', icon: LineChart },
+    { id: 'exercises', label: 'Wellness Exercises', icon: Wind },
+    { id: 'prediction', label: 'Mood Prediction', icon: Sparkles },
+    { id: 'favorites', label: 'Favorites', icon: Star },
   ];
 
   const handleNavClick = (item) => {
-    if (item.requiresAuth && isGuest) {
-      promptAuth(`Create a free account to track your mood and unlock ${item.label}`, 'signup');
-      return;
-    }
     setActivePage(item.id);
     setMobileOpen(false);
   };
@@ -168,11 +201,18 @@ export default function Sidebar({
     <div className="flex flex-col h-full bg-wellnessBg border-r border-borderGreen text-gray-800 select-none">
       {/* Brand Header */}
       <div className="p-6 pb-4 border-b border-borderGreen/50">
-        <h1 className="text-2xl font-serif font-bold text-primaryGreen flex items-center gap-2">
-          <span>🌿</span> CalmMind AI
-        </h1>
-        <p className="text-xs text-accentGreen mt-1 font-medium">
-          {isGuest ? 'Welcome, Guest 👋' : `Welcome back, ${user?.name || 'Friend'} 👋`}
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-2xl font-serif font-bold text-primaryGreen flex items-center gap-2">
+            <span>🌿</span> CalmMind AI
+          </h1>
+          {user?.is_guest && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+              Demo 24h
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-accentGreen mt-1 font-medium truncate">
+          Welcome back, {user?.name || 'Friend'} 👋
         </p>
       </div>
 
@@ -188,30 +228,22 @@ export default function Sidebar({
 
       {/* Navigation List */}
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-6">
-        {/* Core Nav */}
         <div className="space-y-1">
-          {navItems.map(item => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const active = activePage === item.id;
-            const isLocked = item.requiresAuth && isGuest;
-
             return (
               <button
                 key={item.id}
                 onClick={() => handleNavClick(item)}
-                className={`flex items-center justify-between w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                  active 
-                    ? 'bg-lightGreen text-primaryGreen' 
+                className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                  active
+                    ? 'bg-lightGreen text-primaryGreen'
                     : 'text-gray-600 hover:bg-lightGreen/50 hover:text-darkGreen'
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <Icon size={18} className={active ? 'text-primaryGreen' : 'text-gray-400'} />
-                  <span>{item.label}</span>
-                </div>
-                {isLocked && (
-                  <Lock size={13} className="text-gray-400" title="Sign up to unlock" />
-                )}
+                <Icon size={18} className={active ? 'text-primaryGreen' : 'text-gray-400'} />
+                <span>{item.label}</span>
               </button>
             );
           })}
@@ -223,50 +255,55 @@ export default function Sidebar({
             History
           </h3>
 
-          {isGuest ? (
-            /* Guest Mode History Info */
-            <div className="mx-2 p-3 rounded-2xl bg-white/70 border border-borderGreen/60 text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-darkGreen">
-                <span>💬</span> Active Guest Session
-              </div>
-              <p className="text-[11px] text-gray-500 leading-relaxed">
-                Guest chats are stored in memory for this visit. Create a free account to save your chat history permanently.
-              </p>
+          {loadingList ? (
+            <div className="flex items-center gap-2 px-3 py-2 text-xs text-gray-400">
+              <Loader2 size={14} className="animate-spin text-primaryGreen" />
+              <span>Loading history...</span>
+            </div>
+          ) : listError ? (
+            <div className="mx-2 p-2.5 rounded-xl bg-red-50 text-red-600 text-[11px] flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1">
+                <AlertCircle size={12} /> {listError}
+              </span>
               <button
-                onClick={() => promptAuth('Create an account to save your conversations permanently', 'signup')}
-                className="w-full py-1.5 px-2 bg-lightGreen text-primaryGreen rounded-lg font-semibold text-[11px] hover:bg-primaryGreen hover:text-white transition-colors"
+                onClick={() => fetchConversations(true)}
+                className="underline font-semibold shrink-0"
               >
-                Save My Chats
+                Retry
               </button>
             </div>
           ) : (
-            /* Registered User History */
             <>
-              {/* Pinned Sub-section */}
               {pinned.length > 0 && (
                 <div className="mb-4">
                   <p className="px-3 text-[10px] font-semibold text-gray-400 mb-1">📌 Pinned</p>
-                  <div className="space-y-0.5">
-                    {pinned.map(conv => renderHistoryItem(conv))}
-                  </div>
+                  <div className="space-y-0.5">{pinned.map((conv) => renderHistoryItem(conv))}</div>
                 </div>
               )}
 
-              {/* Chronological Sub-sections */}
               {Object.entries(groups).map(([groupName, items]) => {
                 if (items.length === 0) return null;
                 return (
                   <div key={groupName} className="mb-4">
                     <p className="px-3 text-[10px] font-semibold text-gray-400 mb-1">{groupName}</p>
-                    <div className="space-y-0.5">
-                      {items.map(conv => renderHistoryItem(conv))}
-                    </div>
+                    <div className="space-y-0.5">{items.map((conv) => renderHistoryItem(conv))}</div>
                   </div>
                 );
               })}
 
               {conversations.length === 0 && (
                 <p className="px-3 text-xs text-gray-400 italic">No conversations yet.</p>
+              )}
+
+              {hasMore && (
+                <button
+                  onClick={() => fetchConversations(false)}
+                  disabled={loadingMore}
+                  className="w-full mt-2 py-2 px-3 rounded-xl border border-borderGreen/60 bg-white/70 hover:bg-lightGreen/40 text-xs font-semibold text-primaryGreen transition-colors flex items-center justify-center gap-1.5"
+                >
+                  {loadingMore ? <Loader2 size={12} className="animate-spin" /> : null}
+                  {loadingMore ? 'Loading...' : 'Load earlier chats'}
+                </button>
               )}
             </>
           )}
@@ -275,54 +312,56 @@ export default function Sidebar({
 
       {/* Settings & Footer Profile */}
       <div className="p-4 border-t border-borderGreen/50 bg-white/40 space-y-1">
-        {isGuest ? (
-          /* Guest CTA in Footer */
-          <button
-            onClick={() => promptAuth('Sign in or create an account to access all features', 'login')}
-            className="flex items-center justify-center gap-2.5 w-full py-2.5 rounded-xl bg-primaryGreen text-white text-sm font-semibold hover:bg-darkGreen transition-all shadow-xs"
-          >
-            <LogIn size={16} />
-            Sign In / Sign Up
-          </button>
-        ) : (
-          /* Registered User Profile Options */
-          <>
-            <button
-              onClick={() => { setActivePage('profile'); setMobileOpen(false); }}
-              className={`flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all ${
-                activePage === 'profile' 
-                  ? 'bg-lightGreen text-primaryGreen' 
-                  : 'text-gray-600 hover:bg-lightGreen/50'
-              }`}
-            >
-              <User size={18} className="text-gray-400" />
-              Edit Profile
-            </button>
-            <button
-              onClick={() => { setActivePage('export'); setMobileOpen(false); }}
-              className={`flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all ${
-                activePage === 'export' 
-                  ? 'bg-lightGreen text-primaryGreen' 
-                  : 'text-gray-600 hover:bg-lightGreen/50'
-              }`}
-            >
-              <Download size={18} className="text-gray-400" />
-              Export Data
-            </button>
-            <button
-              onClick={logout}
-              className="flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium text-red-600 hover:bg-red-50/50 transition-all"
-            >
-              <LogOut size={18} className="text-red-500" />
-              Logout
-            </button>
-          </>
-        )}
+        <button
+          onClick={() => {
+            setActivePage('profile');
+            setMobileOpen(false);
+          }}
+          className={`flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+            activePage === 'profile'
+              ? 'bg-lightGreen text-primaryGreen'
+              : 'text-gray-600 hover:bg-lightGreen/50'
+          }`}
+        >
+          <User size={18} className="text-gray-400" />
+          Edit Profile
+        </button>
+        <button
+          onClick={() => {
+            setActivePage('export');
+            setMobileOpen(false);
+          }}
+          className={`flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+            activePage === 'export'
+              ? 'bg-lightGreen text-primaryGreen'
+              : 'text-gray-600 hover:bg-lightGreen/50'
+          }`}
+        >
+          <Download size={18} className="text-gray-400" />
+          Export Data
+        </button>
+        <button
+          onClick={logout}
+          className="flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium text-red-600 hover:bg-red-50/50 transition-all"
+        >
+          <LogOut size={18} className="text-red-500" />
+          Logout
+        </button>
 
         <div className="mt-2 pt-2 border-t border-borderGreen/40 text-[10px] text-gray-500 leading-tight select-none">
           <p className="font-semibold text-gray-600">Crisis Support (24/7):</p>
-          <p className="mt-0.5">Tele-MANAS: <a href="tel:14416" className="text-primaryGreen font-bold underline">14416</a></p>
-          <p>Emergency: <a href="tel:112" className="text-primaryGreen font-bold underline">112</a></p>
+          <p className="mt-0.5">
+            Tele-MANAS:{' '}
+            <a href="tel:14416" className="text-primaryGreen font-bold underline">
+              14416
+            </a>
+          </p>
+          <p>
+            Emergency:{' '}
+            <a href="tel:112" className="text-primaryGreen font-bold underline">
+              112
+            </a>
+          </p>
         </div>
       </div>
     </div>
@@ -337,8 +376,8 @@ export default function Sidebar({
         key={conv.id}
         onClick={() => !isEditing && handleSelectConv(conv.id)}
         className={`group relative flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium cursor-pointer transition-all ${
-          isActive 
-            ? 'bg-lightGreen text-primaryGreen' 
+          isActive
+            ? 'bg-lightGreen text-primaryGreen'
             : 'text-gray-600 hover:bg-lightGreen/40 hover:text-darkGreen'
         }`}
       >
@@ -351,30 +390,33 @@ export default function Sidebar({
               className="bg-white border border-borderGreen rounded px-1.5 py-0.5 text-xs w-full focus:outline-none focus:border-primaryGreen text-gray-800"
               onClick={(e) => e.stopPropagation()}
             />
-            <button 
-              onClick={(e) => saveRename(conv.id, e)} 
+            <button
+              onClick={(e) => saveRename(conv.id, e)}
               className="text-primaryGreen p-0.5 hover:bg-white rounded"
             >
               <Check size={14} />
             </button>
-            <button 
-              onClick={(e) => { e.stopPropagation(); setEditingId(null); }} 
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingId(null);
+              }}
               className="text-red-500 p-0.5 hover:bg-white rounded"
             >
               <X size={14} />
             </button>
           </div>
         ) : (
-          <div className="truncate pr-16 select-none font-normal">
-            💬 {conv.title}
-          </div>
+          <div className="truncate pr-16 select-none font-normal">💬 {conv.title}</div>
         )}
 
         {!isEditing && (
-          <div className="absolute right-2 top-1.5 hidden group-hover:flex items-center gap-0.5 bg-fade-gradient p-0.5 rounded">
+          <div className="absolute right-2 top-1.5 hidden group-hover:flex items-center gap-0.5 bg-wellnessBg/95 p-0.5 rounded shadow-xs">
             <button
               onClick={(e) => handlePin(conv.id, e)}
-              className={`p-0.5 rounded hover:bg-lightGreen/80 ${conv.pinned === 1 ? 'text-primaryGreen' : 'text-gray-400'}`}
+              className={`p-0.5 rounded hover:bg-lightGreen/80 ${
+                conv.pinned === 1 ? 'text-primaryGreen' : 'text-gray-400'
+              }`}
               title={conv.pinned === 1 ? 'Unpin conversation' : 'Pin conversation'}
             >
               <Pin size={12} className={conv.pinned === 1 ? 'fill-current' : ''} />
@@ -417,17 +459,16 @@ export default function Sidebar({
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="md:hidden fixed inset-0 z-40 flex">
-          <div className="fixed inset-0 bg-black/30 backdrop-blur-xs" onClick={() => setMobileOpen(false)}></div>
-          <div className="relative w-72 h-full z-10 shadow-2xl">
-            {sidebarContent}
-          </div>
+          <div
+            className="fixed inset-0 bg-black/30 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+          <div className="relative w-72 h-full z-10 shadow-2xl">{sidebarContent}</div>
         </div>
       )}
 
-      {/* Desktop Sidebar (Permanent) */}
-      <div className="hidden md:block w-72 h-screen flex-shrink-0">
-        {sidebarContent}
-      </div>
+      {/* Desktop Sidebar */}
+      <div className="hidden md:block w-72 h-screen flex-shrink-0">{sidebarContent}</div>
     </>
   );
 }

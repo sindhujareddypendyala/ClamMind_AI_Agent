@@ -35,7 +35,6 @@ export default function Settings({ onLogout }) {
       
       if (data.status === 'success') {
         if (setUser) setUser(data.user);
-        localStorage.setItem('calmmind_user', JSON.stringify(data.user));
         setMessage({ type: 'success', text: 'Profile updated successfully! 🌿' });
       }
     } catch (err) {

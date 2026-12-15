@@ -1,53 +1,63 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Send, Mic, Volume2, VolumeX, Sparkles, AlertCircle, Loader2, Copy, Bookmark, BookmarkCheck, Lock
+import { motion } from 'framer-motion';
+import {
+  Send,
+  Mic,
+  Volume2,
+  VolumeX,
+  Sparkles,
+  AlertCircle,
+  Loader2,
+  Copy,
+  Bookmark,
+  BookmarkCheck,
+  PhoneCall,
 } from 'lucide-react';
-import { chatAPI, voiceAPI, favoritesAPI } from '../services/api';
-import { useAuth } from '../context/AuthContext';
-import VoiceModal from './VoiceModal';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { chatAPI, voiceAPI, favoritesAPI, plansAPI } from '../services/api';
+import VoiceModal from './VoiceModal';
 
-export default function ChatArea({ 
-  user, 
-  currentConversationId, 
-  setCurrentConversationId, 
+export default function ChatArea({
+  user,
+  currentConversationId,
+  setCurrentConversationId,
   setRefreshTrigger,
-  setActivePage
+  setActivePage,
 }) {
-  const { isGuest, promptAuth } = useAuth();
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState('');
   const [sending, setSending] = useState(false);
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
   const [ttsLoadingId, setTtsLoadingId] = useState(null);
   const [playingMessageId, setPlayingMessageId] = useState(null);
   const [favorites, setFavorites] = useState([]);
   const [latestRecommendation, setLatestRecommendation] = useState(null);
-  const [isGuestChatActive, setIsGuestChatActive] = useState(false);
-  
+  const [crisisActive, setCrisisActive] = useState(false);
+  const [openingPlan, setOpeningPlan] = useState(false);
+
   const audioRef = useRef(null);
   const bottomRef = useRef(null);
+  const inputRef = useRef(null);
 
-  // Load message logs
+  // Load persisted messages when active conversation changes
   useEffect(() => {
     setLatestRecommendation(null);
+    setCrisisActive(false);
+    setFetchError('');
     if (currentConversationId) {
-      fetchMessages();
-    } else if (isGuest) {
       fetchMessages();
     } else {
       setMessages([]);
     }
-  }, [currentConversationId, isGuest]);
+  }, [currentConversationId]);
 
-  // Scroll to bottom on new messages
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
-  // Load Favorites to show saved icon
   useEffect(() => {
     if (user) {
       fetchFavorites();
@@ -55,12 +65,18 @@ export default function ChatArea({
   }, [user]);
 
   const fetchMessages = async () => {
+    if (!currentConversationId) return;
     try {
       setLoading(true);
+      setFetchError('');
       const data = await chatAPI.getMessages(currentConversationId);
-      setMessages(data);
+      setMessages(Array.isArray(data) ? data : []);
+      if (Array.isArray(data) && data.some((m) => m.role === 'assistant' && m.content?.includes('14416'))) {
+        setCrisisActive(true);
+      }
     } catch (err) {
       console.error('Error fetching messages:', err);
+      setFetchError('Could not load conversation history. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -69,23 +85,19 @@ export default function ChatArea({
   const fetchFavorites = async () => {
     try {
       const data = await favoritesAPI.getFavorites();
-      setFavorites(data);
+      setFavorites(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Error fetching favorites:', err);
     }
   };
 
   const handleStartChat = async () => {
-    if (isGuest) {
-      setIsGuestChatActive(true);
-      return;
-    }
     try {
       setLoading(true);
-      const data = await chatAPI.createConversation();
+      const data = await chatAPI.createConversation('New Chat');
       if (data.status === 'success') {
         setCurrentConversationId(data.conversation.id);
-        setRefreshTrigger(prev => prev + 1);
+        setRefreshTrigger((prev) => prev + 1);
       }
     } catch (err) {
       console.error('Error starting chat:', err);
@@ -100,19 +112,21 @@ export default function ChatArea({
       const words = fullText.split(' ');
       let wordIndex = 0;
       const tempId = `streaming_${Date.now()}`;
-      
-      setMessages(prev => [...prev, { id: tempId, role: 'assistant', content: '' }]);
+
+      setMessages((prev) => [...prev, { id: tempId, role: 'assistant', content: '' }]);
 
       const interval = setInterval(() => {
         if (wordIndex < words.length) {
           currentText += (wordIndex === 0 ? '' : ' ') + words[wordIndex];
-          setMessages(prev => prev.map(m => m.id === tempId ? { ...m, content: currentText } : m));
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, content: currentText } : m))
+          );
           wordIndex++;
         } else {
           clearInterval(interval);
           resolve();
         }
-      }, 40);
+      }, 30);
     });
   };
 
@@ -123,71 +137,86 @@ export default function ChatArea({
     setInputText('');
     setSending(true);
     setLatestRecommendation(null);
-    setIsGuestChatActive(true);
 
-    // Optimistically add user message
-    const userMsg = { id: Date.now(), role: 'user', content: text, created_at: new Date().toISOString() };
-    setMessages(prev => [...prev, userMsg]);
+    const userMsg = {
+      id: Date.now(),
+      role: 'user',
+      content: text,
+      created_at: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, userMsg]);
 
     try {
       const data = await chatAPI.sendMessage(currentConversationId, text);
-      if (data.status === 'success') {
-        const fullResponseText = data.response.content;
+      const resObj = data?.response;
+      if (!resObj) throw new Error('Invalid server response');
 
-        if (data.conversation_id && !currentConversationId) {
-          setCurrentConversationId(data.conversation_id);
-        }
-        
-        // Save recommendations metadata to state
-        setLatestRecommendation({
-          emotion: data.response.emotion,
-          exercises: data.response.exercises,
-          plan: data.response.plan
-        });
-
-        // Stop the thinking indicator
-        setSending(false);
-        
-        // Progressively stream text onto screen
-        await streamResponseText(fullResponseText);
-        
-        // Fetch full message list to get proper ids and timestamps
-        const updated = await chatAPI.getMessages(currentConversationId || data.conversation_id);
-        if (updated && Array.isArray(updated) && updated.length > 0) {
-          setMessages(updated);
-        }
-        setRefreshTrigger(prev => prev + 1);
+      const convId = data.conversation_id || currentConversationId;
+      if (convId && !currentConversationId) {
+        setCurrentConversationId(convId);
       }
+
+      if (resObj.is_crisis) {
+        setCrisisActive(true);
+      }
+
+      // Only show recommendation buttons for genuine wellbeing responses (not blocked, crisis, or llm_error)
+      if (!resObj.blocked && !resObj.is_crisis && !resObj.llm_error) {
+        setLatestRecommendation({
+          emotion: resObj.emotion,
+          exercises: resObj.exercises,
+          plan: resObj.plan,
+        });
+      }
+
+      setSending(false);
+
+      if (resObj.llm_error) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 2,
+            role: 'system',
+            content: resObj.content || "I'm having trouble connecting, please try again.",
+          },
+        ]);
+      } else {
+        await streamResponseText(resObj.content);
+        if (convId) {
+          const updated = await chatAPI.getMessages(convId);
+          if (Array.isArray(updated) && updated.length > 0) {
+            setMessages(updated);
+          }
+        }
+      }
+      setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
       console.error('Error sending message:', err);
       setSending(false);
-      // Append system warning
-      setMessages(prev => [...prev, {
-        id: Date.now() + 1,
-        role: 'system',
-        content: 'Failed to deliver message. Please check connection and try again.'
-      }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'system',
+          content: "I'm having trouble connecting right now. Please check your connection and try again.",
+        },
+      ]);
     }
   };
 
   const handleTranscription = (transcript) => {
     if (transcript && transcript.trim()) {
       setInputText(transcript);
+      inputRef.current?.focus();
     }
   };
 
   const handleCopyText = (content) => {
     navigator.clipboard.writeText(content);
-    alert('Copied to clipboard!');
   };
 
   const toggleFavorite = async (message) => {
-    if (isGuest) {
-      promptAuth('Create a free account to bookmark and save favorite reflections', 'signup');
-      return;
-    }
-
-    const isFav = favorites.find(f => f.content === message.content);
+    const isFav = favorites.find((f) => f.content === message.content);
     try {
       if (isFav) {
         await favoritesAPI.deleteFavorite(isFav.id);
@@ -202,7 +231,6 @@ export default function ChatArea({
 
   const handleTTS = async (message) => {
     if (playingMessageId === message.id) {
-      // Pause current audio
       if (audioRef.current) {
         audioRef.current.pause();
         setPlayingMessageId(null);
@@ -214,18 +242,14 @@ export default function ChatArea({
       setTtsLoadingId(message.id);
       const audioBlob = await voiceAPI.textToSpeech(message.content);
       const audioUrl = URL.createObjectURL(audioBlob);
-      
+
       if (audioRef.current) {
         audioRef.current.pause();
       }
-      
+
       const audio = new Audio(audioUrl);
       audioRef.current = audio;
-      
-      audio.onended = () => {
-        setPlayingMessageId(null);
-      };
-      
+      audio.onended = () => setPlayingMessageId(null);
       setPlayingMessageId(message.id);
       audio.play();
     } catch (err) {
@@ -235,8 +259,43 @@ export default function ChatArea({
     }
   };
 
-  const isFavorite = (content) => {
-    return favorites.some(f => f.content === content);
+  const isFavorite = (content) => favorites.some((f) => f.content === content);
+
+  const openRecommendedPlan = async (planTitle) => {
+    if (openingPlan) return;
+    setOpeningPlan(true);
+    try {
+      const existing = await plansAPI.getPlans();
+      const hasActive = Array.isArray(existing) && existing.some(
+        (p) => p.completed === 0 && (p.title || '').toLowerCase() === planTitle.toLowerCase()
+      );
+      if (!hasActive) {
+        await plansAPI.generatePlan(planTitle);
+        setRefreshTrigger((prev) => prev + 1);
+      }
+      sessionStorage.setItem('highlight_plan_title', planTitle);
+      setActivePage('planner');
+    } catch (err) {
+      console.error('Failed to open recommended plan:', err);
+      setActivePage('planner');
+    } finally {
+      setOpeningPlan(false);
+    }
+  };
+
+  const openExerciseByName = (exerciseName = '') => {
+    const lower = exerciseName.toLowerCase();
+    if (lower.includes('pmr') || lower.includes('muscle')) {
+      sessionStorage.setItem('active_exercise_tab', 'pmr');
+    } else if (lower.includes('gratitude')) {
+      sessionStorage.setItem('active_exercise_tab', 'gratitude');
+    } else if (lower.includes('grounding') || lower.includes('body')) {
+      sessionStorage.setItem('active_exercise_tab', 'bodyscan');
+    } else {
+      sessionStorage.setItem('active_exercise_tab', 'breathing');
+      sessionStorage.setItem('auto_start_breathing', 'true');
+    }
+    setActivePage('exercises');
   };
 
   const renderRecommendationButtons = () => {
@@ -244,109 +303,69 @@ export default function ChatArea({
     const { emotion, exercises, plan } = latestRecommendation;
     const buttons = [];
 
-    // Stress recovery
-    if (emotion === 'stress' || emotion === 'stressed' || emotion === 'overwhelmed') {
-      buttons.push({
-        label: '🌬 Start Breathing Exercise',
-        action: () => {
-          sessionStorage.setItem('auto_start_breathing', 'true');
-          setActivePage('exercises');
-        }
-      });
-    }
+    // 1. Breathing Exercise button
+    const breathingLabel = exercises?.breathing || 'Box Breathing';
+    buttons.push({
+      label: `🌬 Start ${breathingLabel}`,
+      action: () => {
+        sessionStorage.setItem('active_exercise_tab', 'breathing');
+        sessionStorage.setItem('auto_start_breathing', 'true');
+        setActivePage('exercises');
+      },
+    });
 
-    // Anxiety recovery
-    if (emotion === 'anxiety' || emotion === 'anxious') {
-      buttons.push({
-        label: '🌬 Start Calm Breathing',
-        action: () => {
-          sessionStorage.setItem('auto_start_breathing', 'true');
-          setActivePage('exercises');
-        }
-      });
-      buttons.push({
-        label: '🧘 Start Grounding Exercise',
-        action: () => {
-          sessionStorage.setItem('active_exercise_tab', 'bodyscan');
-          setActivePage('exercises');
-        }
-      });
-    }
-
-    // Sadness recovery
+    // 2. Wellness Exercise (PMR / Grounding / Gratitude)
     if (emotion === 'sadness' || emotion === 'sad' || emotion === 'lonely') {
       buttons.push({
         label: '🧘 Start Gratitude Exercise',
-        action: () => {
-          setActivePage('favorites');
-        }
+        action: () => openExerciseByName('gratitude'),
       });
-    }
-
-    // Burnout recovery
-    if (emotion === 'burnout' || emotion === 'overwhelmed') {
-      buttons.push({
-        label: '📋 Open Recovery Plan',
-        action: () => {
-          setActivePage('planner');
-        }
-      });
-    }
-
-    // Always allow Open Wellness Plan if a plan is recommended
-    if (plan && !buttons.some(b => b.label.includes('Plan'))) {
-      buttons.push({
-        label: `📋 Open ${plan}`,
-        action: () => {
-          setActivePage('planner');
-        }
-      });
-    }
-
-    // Always allow wellness exercise if recommended
-    if (exercises && exercises.wellness && !buttons.some(b => b.label.includes('🧘'))) {
+    } else if (exercises?.wellness) {
       buttons.push({
         label: `🧘 Start ${exercises.wellness}`,
-        action: () => {
-          sessionStorage.setItem('active_exercise_tab', 'pmr');
-          setActivePage('exercises');
-        }
+        action: () => openExerciseByName(exercises.wellness),
       });
     }
 
-    // Continue conversation button
+    // 3. Matching Wellness Plan (creates/ensures plan in DB then navigates to Planner)
+    const targetPlan = plan || 'Stress Recovery Plan';
+    buttons.push({
+      label: openingPlan ? `⏳ Opening ${targetPlan}...` : `📋 Open ${targetPlan}`,
+      action: () => openRecommendedPlan(targetPlan),
+    });
+
+    // 4. Continue Conversation (focuses input box)
     buttons.push({
       label: '💚 Continue Conversation',
       action: () => {
-        setInputText("I'm ready to keep talking.");
         setLatestRecommendation(null);
-      }
+        setTimeout(() => inputRef.current?.focus(), 50);
+      },
     });
 
     return buttons.map((btn, idx) => (
       <button
         key={idx}
+        type="button"
+        disabled={openingPlan}
         onClick={btn.action}
-        className="px-4 py-2 text-xs font-semibold rounded-xl bg-white border border-borderGreen/50 text-darkGreen hover:bg-primaryGreen hover:text-white hover:border-primaryGreen transition-all shadow-xs flex items-center gap-1.5"
+        className="px-4 py-2 text-xs font-semibold rounded-xl bg-white border border-borderGreen/50 text-darkGreen hover:bg-primaryGreen hover:text-white hover:border-primaryGreen transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-60"
       >
         {btn.label}
       </button>
     ));
   };
 
-  // -------------------------------------------------------------
-  // LANDING PAGE HERO VIEW
-  // -------------------------------------------------------------
-  if (!currentConversationId && (!isGuest || (!isGuestChatActive && messages.length === 0))) {
+  // Hero view when no active conversation is selected
+  if (!currentConversationId) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-6 md:p-12 bg-wellnessBg overflow-y-auto h-full select-none">
-        <motion.div 
+        <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6 }}
           className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-12 items-center"
         >
-          {/* Left Hero Content */}
           <div className="lg:col-span-7 space-y-6 text-left">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-lightGreen border border-borderGreen/50 text-primaryGreen text-xs font-semibold">
               🧠 CalmMind AI
@@ -355,10 +374,9 @@ export default function ChatArea({
               Your Personal Mental Wellness Companion
             </h1>
             <p className="text-gray-600 text-sm md:text-base leading-relaxed">
-              CalmMind AI helps users manage stress, anxiety, overthinking, emotional wellness, motivation, and daily wellbeing through AI-powered conversations and personalized wellness recommendations.
+              CalmMind AI helps you manage stress, anxiety, overthinking, emotional wellness, motivation, and daily wellbeing through context-aware conversations and personalized recommendations.
             </p>
-            
-            {/* Features Bullet List */}
+
             <div className="grid grid-cols-2 gap-3 text-sm text-gray-700 font-medium">
               <div className="flex items-center gap-2">🟢 Manage Stress</div>
               <div className="flex items-center gap-2">🟢 Relieve Anxiety</div>
@@ -378,27 +396,17 @@ export default function ChatArea({
             </div>
           </div>
 
-          {/* Right Hero Illustration */}
           <div className="lg:col-span-5 flex justify-center">
-            <motion.div 
+            <motion.div
               animate={{ y: [0, -10, 0] }}
-              transition={{ repeat: Infinity, duration: 5, ease: "easeInOut" }}
+              transition={{ repeat: Infinity, duration: 5, ease: 'easeInOut' }}
               className="relative w-72 h-72 md:w-80 md:h-80 rounded-3xl bg-white border border-borderGreen/60 p-6 flex flex-col items-center justify-center text-center shadow-xl overflow-hidden"
             >
-              {/* Inner Circle mandala */}
               <div className="absolute inset-0 bg-gradient-to-tr from-lightGreen/50 to-white -z-10" />
-              
-              <svg className="w-48 h-48 text-primaryGreen/20 absolute opacity-50" viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r="40" stroke="currentColor" strokeWidth="1" fill="none" />
-                <circle cx="50" cy="50" r="30" stroke="currentColor" strokeWidth="1.5" fill="none" />
-                <circle cx="50" cy="50" r="20" stroke="currentColor" strokeWidth="2" fill="none" />
-                <path d="M 50 0 L 50 100 M 0 50 L 100 50" stroke="currentColor" strokeWidth="0.5" />
-              </svg>
-
               <span className="text-6xl mb-4 z-10">🌿</span>
               <h3 className="text-xl font-serif text-darkGreen font-bold z-10">Mindful Awareness</h3>
               <p className="text-xs text-gray-500 max-w-[200px] mt-2 leading-relaxed z-10">
-                A calm workspace designed to help you breathe, record your moods, and think therapeutically.
+                A calm workspace designed to help you breathe, record your moods, and reflect safely.
               </p>
             </motion.div>
           </div>
@@ -407,9 +415,6 @@ export default function ChatArea({
     );
   }
 
-  // -------------------------------------------------------------
-  // ACTIVE CHAT SCREEN VIEW
-  // -------------------------------------------------------------
   return (
     <div className="flex-1 flex flex-col h-full bg-white relative">
       {/* Chat header */}
@@ -418,38 +423,55 @@ export default function ChatArea({
           <h2 className="text-sm font-bold text-darkGreen uppercase tracking-wider flex items-center gap-1.5">
             <Sparkles size={14} className="text-primaryGreen" /> AI Wellness Companion
           </h2>
-          <p className="text-xs text-gray-400">Therapeutic synthesis active</p>
+          <p className="text-xs text-gray-400">Multi-agent empathetic support active</p>
         </div>
-
-        {isGuest && (
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Guest Mode (in-memory)
-            </span>
-            <button
-              onClick={() => promptAuth('Create an account to save your chat history and unlock all tools', 'signup')}
-              className="px-3 py-1.5 rounded-xl bg-primaryGreen text-white text-xs font-semibold hover:bg-darkGreen transition-all shadow-xs flex items-center gap-1"
-            >
-              <Lock size={12} /> Sign Up to Save
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Persistent Safety & Medical Disclaimer Banner */}
       <div className="bg-amber-50/90 border-b border-amber-200/70 px-4 py-2 text-[11px] text-amber-900 flex items-center justify-between gap-2 shadow-xs">
         <div className="flex items-center gap-1.5 leading-snug">
           <span className="font-semibold text-amber-800">⚠️ Disclaimer:</span>
-          <span>CalmMind AI is for emotional wellness only, not medical care. If in crisis, call <strong>Tele-MANAS (14416)</strong> or <strong>112</strong> immediately.</span>
+          <span>
+            CalmMind AI is for emotional wellness only, not medical care. If in crisis, call{' '}
+            <strong>Tele-MANAS (14416)</strong> or <strong>112</strong> immediately.
+          </span>
         </div>
-        <a 
+        <a
           href="tel:14416"
           className="shrink-0 font-bold bg-amber-700 text-white px-2.5 py-0.5 rounded-full hover:bg-amber-800 transition-colors text-[10px]"
         >
           Call 14416
         </a>
       </div>
+
+      {/* High-Visibility Crisis Intervention Banner when crisis detected */}
+      {crisisActive && (
+        <div className="bg-red-50 border-b-2 border-red-300 px-5 py-3 text-xs text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <PhoneCall size={18} className="text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-red-800">Immediate Crisis Support Is Available 24/7</p>
+              <p className="text-[11px] text-red-700 mt-0.5">
+                You are not alone. Free, confidential trained counselors are available right now at Tele-MANAS (14416) and Emergency (112).
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-2 shrink-0">
+            <a
+              href="tel:14416"
+              className="px-3 py-1.5 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-700 transition-colors"
+            >
+              Call 14416
+            </a>
+            <a
+              href="tel:112"
+              className="px-3 py-1.5 rounded-xl bg-white border border-red-300 text-red-700 font-bold text-xs hover:bg-red-100 transition-colors"
+            >
+              Emergency 112
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Messages viewport */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -458,12 +480,25 @@ export default function ChatArea({
             <Loader2 className="animate-spin text-primaryGreen" size={28} />
             <p className="text-xs">Loading dialogue history...</p>
           </div>
+        ) : fetchError ? (
+          <div className="h-full flex flex-col items-center justify-center text-center gap-3">
+            <AlertCircle size={28} className="text-red-500" />
+            <p className="text-xs text-red-600 font-medium">{fetchError}</p>
+            <button
+              onClick={fetchMessages}
+              className="px-4 py-2 rounded-xl bg-primaryGreen text-white text-xs font-semibold hover:bg-darkGreen"
+            >
+              Retry Loading
+            </button>
+          </div>
         ) : messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-gray-400 text-center select-none px-4">
             <span className="text-4xl mb-3">🌿</span>
-            <h4 className="text-base font-serif text-darkGreen font-semibold">Start your companion session</h4>
+            <h4 className="text-base font-serif text-darkGreen font-semibold">
+              Start your companion session
+            </h4>
             <p className="text-xs text-gray-500 max-w-sm mt-1">
-              Say hello or express how you feel. We'll run the multi-agent checks to support you.
+              Share what's on your mind or pick a quick starter below.
             </p>
           </div>
         ) : (
@@ -471,13 +506,13 @@ export default function ChatArea({
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
               const isSys = msg.role === 'system';
-              
+
               if (isSys) {
                 return (
                   <div key={msg.id} className="flex justify-center">
-                    <div className="flex items-center gap-2 bg-red-50 border border-red-100 text-red-700 px-4 py-2.5 rounded-2xl text-xs">
-                      <AlertCircle size={14} />
-                      {msg.content}
+                    <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 rounded-2xl text-xs font-medium">
+                      <AlertCircle size={14} className="shrink-0" />
+                      <span>{msg.content}</span>
                     </div>
                   </div>
                 );
@@ -486,30 +521,42 @@ export default function ChatArea({
               return (
                 <div key={msg.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
                   <div className={`flex gap-3 max-w-[85%] ${isUser ? 'flex-row-reverse' : 'flex-row'}`}>
-                    {/* Avatar placeholder */}
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold ${
-                      isUser ? 'bg-primaryGreen text-white' : 'bg-lightGreen text-primaryGreen border border-borderGreen'
-                    }`}>
+                    <div
+                      className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${
+                        isUser
+                          ? 'bg-primaryGreen text-white'
+                          : 'bg-lightGreen text-primaryGreen border border-borderGreen'
+                      }`}
+                    >
                       {isUser ? 'ME' : 'AI'}
                     </div>
-                    
-                    {/* Bubble */}
+
                     <div className="space-y-1">
-                      <div className={`px-4 py-3 rounded-2xl shadow-xs text-sm leading-relaxed ${
-                        isUser 
-                          ? 'bg-primaryGreen text-white rounded-tr-none' 
-                          : 'bg-wellnessBg text-gray-800 border border-borderGreen/50 rounded-tl-none'
-                      }`}>
+                      <div
+                        className={`px-4 py-3 rounded-2xl shadow-xs text-sm leading-relaxed ${
+                          isUser
+                            ? 'bg-primaryGreen text-white rounded-tr-none'
+                            : 'bg-wellnessBg text-gray-800 border border-borderGreen/50 rounded-tl-none'
+                        }`}
+                      >
                         {isUser ? (
-                          msg.content
+                          <span className="whitespace-pre-wrap">{msg.content}</span>
                         ) : (
-                          <div className="space-y-1.5 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:ml-4 [&_ol]:list-decimal [&_ol]:ml-4 [&_p]:leading-relaxed">
-                            <ReactMarkdown>{msg.content}</ReactMarkdown>
+                          <div
+                            className="space-y-2
+                              [&_p]:leading-relaxed [&_p]:mb-2 [&_p:last-child]:mb-0
+                              [&_strong]:font-semibold [&_strong]:text-darkGreen
+                              [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1 [&_ul]:my-1.5
+                              [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1 [&_ol]:my-1.5
+                              [&_li]:leading-relaxed
+                              [&_blockquote]:border-l-2 [&_blockquote]:border-primaryGreen [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:text-gray-600
+                              [&_code]:bg-white/70 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-xs"
+                          >
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                           </div>
                         )}
                       </div>
-                      
-                      {/* Sub-actions for assistant */}
+
                       {!isUser && (
                         <div className="flex items-center gap-3 px-1 text-gray-400 text-xs">
                           <button
@@ -526,7 +573,7 @@ export default function ChatArea({
                             )}
                             <span className="text-[10px]">Speech</span>
                           </button>
-                          
+
                           <button
                             onClick={() => toggleFavorite(msg)}
                             className="hover:text-primaryGreen flex items-center gap-0.5"
@@ -542,9 +589,9 @@ export default function ChatArea({
 
                           <button
                             onClick={() => handleCopyText(msg.content)}
-                            className="hover:text-primaryGreen text-[10px]"
+                            className="hover:text-primaryGreen text-[10px] flex items-center gap-0.5"
                           >
-                            Copy
+                            <Copy size={11} /> Copy
                           </button>
                         </div>
                       )}
@@ -556,7 +603,6 @@ export default function ChatArea({
           </div>
         )}
 
-        {/* Local optimistic generation state */}
         {sending && (
           <div className="space-y-6 max-w-3xl mx-auto">
             <div className="flex justify-start">
@@ -565,7 +611,9 @@ export default function ChatArea({
                   AI
                 </div>
                 <div className="px-4 py-3 rounded-2xl bg-wellnessBg text-gray-800 border border-borderGreen/50 rounded-tl-none flex items-center gap-2">
-                  <span className="text-xs text-accentGreen font-semibold animate-pulse">🌿 CalmMind is thinking</span>
+                  <span className="text-xs text-accentGreen font-semibold animate-pulse">
+                    🌿 CalmMind is thinking
+                  </span>
                   <div className="flex gap-1 items-center">
                     <span className="w-1 h-1 bg-accentGreen rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
                     <span className="w-1 h-1 bg-accentGreen rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
@@ -582,25 +630,23 @@ export default function ChatArea({
             <p className="text-xs font-bold text-accentGreen uppercase tracking-wider flex items-center gap-1.5 select-none">
               <Sparkles size={12} className="text-primaryGreen" /> CalmMind Recommended Support
             </p>
-            <div className="flex flex-wrap gap-2">
-              {renderRecommendationButtons()}
-            </div>
+            <div className="flex flex-wrap gap-2">{renderRecommendationButtons()}</div>
           </div>
         )}
-        
+
         <div ref={bottomRef} />
       </div>
 
-      {/* ChatGPT-style input bar */}
+      {/* Chat input bar */}
       <div className="p-4 border-t border-borderGreen/40 bg-white sticky bottom-0">
         {messages.length === 0 && (
           <div className="max-w-3xl mx-auto flex flex-wrap gap-2 mb-3 justify-center">
             {[
-              { text: "😰 I'm Stressed", msg: "I am feeling stressed and need support." },
-              { text: "🤯 I'm Overthinking", msg: "I am overthinking and want to calm my thoughts." },
-              { text: "😴 Help Me Sleep", msg: "I am having trouble sleeping and need help to relax." },
-              { text: "💪 Motivate Me", msg: "I am feeling unmotivated and need a boost." },
-              { text: "❤️ Emotional Support", msg: "I need some emotional support and validation." }
+              { text: "😰 I'm Stressed", msg: 'I am feeling stressed and need support.' },
+              { text: "🤯 I'm Overthinking", msg: 'I am overthinking and want to calm my thoughts.' },
+              { text: '😴 Help Me Sleep', msg: 'I am having trouble sleeping and need help to relax.' },
+              { text: '💪 Motivate Me', msg: 'I am feeling unmotivated and need a boost.' },
+              { text: '❤️ Emotional Support', msg: 'I need some emotional support and validation.' },
             ].map((btn, idx) => (
               <button
                 key={idx}
@@ -613,13 +659,17 @@ export default function ChatArea({
             ))}
           </div>
         )}
-        <form 
-          onSubmit={(e) => { e.preventDefault(); handleSend(); }}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSend();
+          }}
           className="max-w-3xl mx-auto flex items-center gap-3"
         >
-          {/* Rounded Input Container */}
           <div className="relative flex-1 flex items-center bg-wellnessBg border border-borderGreen/60 rounded-2xl px-4 py-2 hover:border-primaryGreen/40 transition-colors shadow-xs">
             <input
+              ref={inputRef}
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
@@ -627,7 +677,6 @@ export default function ChatArea({
               className="flex-1 bg-transparent text-sm text-gray-800 focus:outline-none pr-10"
               disabled={sending}
             />
-            {/* Microphone Icon inside input bar */}
             <button
               type="button"
               onClick={() => setIsVoiceOpen(true)}
@@ -638,7 +687,6 @@ export default function ChatArea({
             </button>
           </div>
 
-          {/* Green Send Button */}
           <button
             type="submit"
             disabled={sending || !inputText.trim()}
@@ -653,12 +701,13 @@ export default function ChatArea({
         </form>
       </div>
 
-      {/* Voice Recorder Overlay Modal */}
-      <VoiceModal 
-        isOpen={isVoiceOpen} 
-        onClose={() => setIsVoiceOpen(false)} 
-        onTranscriptionComplete={handleTranscription} 
-      />
+      {isVoiceOpen && (
+        <VoiceModal
+          isOpen={isVoiceOpen}
+          onClose={() => setIsVoiceOpen(false)}
+          onTranscript={handleTranscription}
+        />
+      )}
     </div>
   );
 }

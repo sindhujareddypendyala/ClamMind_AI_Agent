@@ -9,6 +9,8 @@ import { plansAPI } from '../services/api';
 export default function Planner({ user, setRefreshTrigger }) {
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
+  const [highlightTitle, setHighlightTitle] = useState('');
   const [generating, setGenerating] = useState(false);
   const [showQuestionnaire, setShowQuestionnaire] = useState(false);
 
@@ -56,16 +58,23 @@ export default function Planner({ user, setRefreshTrigger }) {
   ];
 
   useEffect(() => {
+    const hl = sessionStorage.getItem('highlight_plan_title');
+    if (hl) {
+      setHighlightTitle(hl);
+      sessionStorage.removeItem('highlight_plan_title');
+    }
     fetchPlans();
   }, []);
 
   const fetchPlans = async () => {
     try {
       setLoading(true);
+      setFetchError('');
       const data = await plansAPI.getPlans();
-      setPlans(data);
+      setPlans(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Error fetching plans:', err);
+      setFetchError('Could not load your wellness plans. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -406,10 +415,22 @@ export default function Planner({ user, setRefreshTrigger }) {
               <div className="flex justify-center py-12 bg-white rounded-3xl border border-borderGreen/30">
                 <Loader2 className="animate-spin text-primaryGreen" size={28} />
               </div>
+            ) : fetchError ? (
+              <div className="bg-red-50 border border-red-200 rounded-3xl p-8 text-center space-y-3">
+                <p className="text-xs text-red-700 font-medium">{fetchError}</p>
+                <button
+                  onClick={fetchPlans}
+                  className="px-4 py-2 rounded-xl bg-primaryGreen text-white text-xs font-semibold hover:bg-darkGreen"
+                >
+                  Retry
+                </button>
+              </div>
             ) : activePlans.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {activePlans.map(plan => (
-                  <div key={plan.id} className="bg-white border border-borderGreen/50 rounded-3xl p-6 shadow-xs flex flex-col justify-between space-y-4 hover:shadow-sm transition-all">
+                {activePlans.map(plan => {
+                  const isHighlighted = highlightTitle && (plan.title || '').toLowerCase() === highlightTitle.toLowerCase();
+                  return (
+                  <div key={plan.id} className={`bg-white rounded-3xl p-6 shadow-xs flex flex-col justify-between space-y-4 hover:shadow-sm transition-all border ${isHighlighted ? 'border-primaryGreen ring-2 ring-primaryGreen/20' : 'border-borderGreen/50'}`}>
                     <div>
                       <div className="flex items-start justify-between gap-4 border-b border-gray-50 pb-3">
                         <div>
@@ -418,7 +439,7 @@ export default function Planner({ user, setRefreshTrigger }) {
                               {plan.type}
                             </span>
                             <span className="text-[10px] text-gray-400">
-                              Started: {plan.created_at.split(' ')[0]}
+                              Started: {plan.created_at ? plan.created_at.split(' ')[0] : 'Today'}
                             </span>
                           </div>
                           <h4 className="text-lg font-serif font-semibold text-darkGreen mt-1">{plan.title}</h4>
@@ -476,7 +497,8 @@ export default function Planner({ user, setRefreshTrigger }) {
                       <span className="text-xs font-bold text-primaryGreen whitespace-nowrap">{Math.round(plan.progress)}% completed</span>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="bg-white border border-borderGreen/50 rounded-3xl p-12 text-center text-gray-400 italic">

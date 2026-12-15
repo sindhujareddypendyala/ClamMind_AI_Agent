@@ -1,128 +1,115 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { authAPI, getOrCreateGuestSessionId } from '../services/api';
+import {
+  authAPI,
+  setAccessToken,
+  setOnAuthExpired,
+  subscribeNetworkStatus,
+} from '../services/api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [guestSessionId, setGuestSessionId] = useState(() => getOrCreateGuestSessionId());
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState('signup'); // 'login' | 'signup'
-  const [authModalMessage, setAuthModalMessage] = useState('');
+  const [wakingUp, setWakingUp] = useState(false);
+  const [networkStatus, setNetworkStatus] = useState('ok'); // 'ok' | 'reconnecting'
 
-  // Initial user authentication check on app load
   useEffect(() => {
-    const initAuth = async () => {
-      const token = localStorage.getItem('calmmind_access_token');
-      const storedUser = localStorage.getItem('calmmind_user');
+    setOnAuthExpired(() => {
+      setAccessToken(null);
+      setUser(null);
+    });
 
-      if (token) {
-        try {
-          const res = await authAPI.getMe();
-          if (res.status === 'success' && res.user) {
-            setUser(res.user);
-            localStorage.setItem('calmmind_user', JSON.stringify(res.user));
-          }
-        } catch (err) {
-          console.warn('Initial session restore failed, clearing stale auth data');
-          localStorage.removeItem('calmmind_access_token');
-          localStorage.removeItem('calmmind_user');
+    const unsubscribe = subscribeNetworkStatus((status) => {
+      setNetworkStatus(status);
+    });
+
+    let wakeTimer = setTimeout(() => {
+      setWakingUp(true);
+    }, 2500);
+
+    const restoreSession = async () => {
+      try {
+        // Restore session across refreshes using the httpOnly refresh_token cookie
+        const data = await authAPI.refresh();
+        if (data?.access_token && data?.user) {
+          setAccessToken(data.access_token);
+          setUser(data.user);
+        } else {
+          setAccessToken(null);
           setUser(null);
         }
-      } else if (storedUser) {
-        // Fallback check
-        try {
-          setUser(JSON.parse(storedUser));
-        } catch {
-          localStorage.removeItem('calmmind_user');
-        }
+      } catch {
+        setAccessToken(null);
+        setUser(null);
+      } finally {
+        clearTimeout(wakeTimer);
+        setWakingUp(false);
+        setLoading(false);
       }
-      setLoading(false);
     };
 
-    initAuth();
+    restoreSession();
+
+    return () => {
+      clearTimeout(wakeTimer);
+      unsubscribe();
+    };
   }, []);
 
   const login = async (email, password) => {
     const data = await authAPI.login({ email, password });
-    if (data.status === 'success') {
-      localStorage.setItem('calmmind_access_token', data.access_token);
-      if (data.refresh_token) {
-        localStorage.setItem('calmmind_refresh_token', data.refresh_token);
-      }
-      localStorage.setItem('calmmind_user', JSON.stringify(data.user));
+    if (data?.access_token && data?.user) {
+      setAccessToken(data.access_token);
       setUser(data.user);
-      setShowAuthModal(false);
       return data;
     }
-    throw new Error(data.message || 'Login failed');
+    throw new Error(data?.message || 'Login failed');
   };
 
-  const signup = async (formData) => {
-    const data = await authAPI.signup(formData);
-    if (data.status === 'success') {
-      localStorage.setItem('calmmind_access_token', data.access_token);
-      if (data.refresh_token) {
-        localStorage.setItem('calmmind_refresh_token', data.refresh_token);
-      }
-      localStorage.setItem('calmmind_user', JSON.stringify(data.user));
+  const register = async (formData) => {
+    const data = await authAPI.register(formData);
+    if (data?.access_token && data?.user) {
+      setAccessToken(data.access_token);
       setUser(data.user);
       return data;
     }
-    throw new Error(data.message || 'Signup failed');
+    throw new Error(data?.message || 'Registration failed');
+  };
+
+  const startDemo = async () => {
+    const data = await authAPI.demo();
+    if (data?.access_token && data?.user) {
+      setAccessToken(data.access_token);
+      setUser(data.user);
+      return data;
+    }
+    throw new Error(data?.message || 'Failed to start demo session');
   };
 
   const logout = async () => {
     try {
       await authAPI.logout();
-    } catch (e) {
-      console.warn('Logout API call error:', e);
+    } catch {
+      // Clear local session state even if network logout fails
     }
-    localStorage.removeItem('calmmind_access_token');
-    localStorage.removeItem('calmmind_refresh_token');
-    localStorage.removeItem('calmmind_user');
-    localStorage.removeItem('calmmind_current_conv');
+    setAccessToken(null);
     setUser(null);
+    localStorage.removeItem('calmmind_current_conv');
   };
-
-  const promptAuth = (message = 'Create a free account to track your mood and unlock exercises', tab = 'signup') => {
-    setAuthModalMessage(message);
-    setAuthModalTab(tab);
-    setShowAuthModal(true);
-  };
-
-  const importGuestConversation = async (title = 'Guest Conversation') => {
-    if (!guestSessionId) return null;
-    try {
-      const res = await authAPI.importGuestChat(guestSessionId, title);
-      return res;
-    } catch (err) {
-      console.error('Error importing guest conversation:', err);
-      return null;
-    }
-  };
-
-  const isGuest = !user;
 
   return (
     <AuthContext.Provider
       value={{
         user,
         setUser,
-        isGuest,
         loading,
-        guestSessionId,
+        wakingUp,
+        networkStatus,
         login,
-        signup,
+        register,
+        startDemo,
         logout,
-        showAuthModal,
-        setShowAuthModal,
-        authModalTab,
-        setAuthModalTab,
-        authModalMessage,
-        promptAuth,
-        importGuestConversation,
       }}
     >
       {children}
@@ -131,9 +118,9 @@ export function AuthProvider({ children }) {
 }
 
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
     throw new Error('useAuth must be used within an AuthProvider');
   }
-  return context;
+  return ctx;
 }
