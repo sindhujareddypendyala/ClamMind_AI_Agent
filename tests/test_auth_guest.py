@@ -1,250 +1,287 @@
+import uuid
+from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import patch
-import uuid
-import time
 
 from main import app
 import database.db_manager as db
-from utils.security import create_access_token, get_password_hash
-from services.guest_session_manager import guest_store
+from database.session import SessionLocal
+from database.models import User, ChatSession, Message, Mood, RefreshToken
+from utils.security import create_access_token
 
-client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def setup_db():
     db.init_db()
 
 
-def test_guest_can_chat_without_credentials():
-    guest_sid = str(uuid.uuid4())
-    headers = {"X-Guest-Session-Id": guest_sid}
-    
-    # 1. Send guest message
-    res = client.post("/api/chat/message", json={"message": "I am feeling a little stressed today."}, headers=headers)
-    assert res.status_code == 200, res.text
-    data = res.json()
-    assert data["status"] == "success"
-    assert "response" in data
-    assert "content" in data["response"]
-    assert data["guest_session_id"] == guest_sid
-
-    # 2. Guest can fetch in-memory messages
-    hist_res = client.get("/api/chat/messages", headers=headers)
-    assert hist_res.status_code == 200
-    msgs = hist_res.json()
-    assert len(msgs) >= 2  # user + assistant
-    assert msgs[0]["role"] == "user"
-    assert "stressed" in msgs[0]["content"]
-    assert msgs[1]["role"] == "assistant"
+def test_every_route_requires_authentication():
+    client = TestClient(app)
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/chat/conversations").status_code == 401
+    assert client.post("/api/chat/conversations", json={"title": "Test"}).status_code == 401
+    assert client.get("/api/chat/messages?conversation_id=1").status_code == 401
+    assert client.post("/api/chat/message", json={"message": "Hello"}).status_code == 401
+    assert client.get("/api/plans").status_code == 401
+    assert client.post("/api/plans", json={"plan_type": "Stress Recovery"}).status_code == 401
+    assert client.get("/api/mood/logs").status_code == 401
+    assert client.post(
+        "/api/mood/log",
+        json={"mood": "calm", "stress_level": 3, "anxiety_level": 2, "energy_level": 7, "sleep_hours": 8},
+    ).status_code == 401
+    assert client.get("/api/favorites").status_code == 401
+    assert client.post("/api/voice/tts", json={"text": "hello"}).status_code == 401
 
 
-def test_guest_chat_leaves_zero_rows_in_database():
-    guest_sid = f"guest_zero_db_{uuid.uuid4().hex[:8]}"
-    headers = {"X-Guest-Session-Id": guest_sid}
-
-    from database.session import SessionLocal
-    from database.models import Message, ChatSession, Mood
-
-    with SessionLocal() as s:
-        count_msgs_before = s.query(Message).count()
-        count_convs_before = s.query(ChatSession).count()
-        count_moods_before = s.query(Mood).count()
-
-    res = client.post("/api/chat/message", json={"message": "I feel slightly overwhelmed with work."}, headers=headers)
-    assert res.status_code == 200
-
-    with SessionLocal() as s:
-        count_msgs_after = s.query(Message).count()
-        count_convs_after = s.query(ChatSession).count()
-        count_moods_after = s.query(Mood).count()
-
-    assert count_msgs_after == count_msgs_before, "Guest messages MUST NOT be stored in DB."
-    assert count_convs_after == count_convs_before, "Guest conversations MUST NOT be stored in DB."
-    assert count_moods_after == count_moods_before, "Guest mood logs MUST NOT be stored in DB."
-
-
-def test_guest_receives_crisis_guidance_and_helplines():
-    guest_sid = str(uuid.uuid4())
-    headers = {"X-Guest-Session-Id": guest_sid}
-
-    res = client.post("/api/chat/message", json={"message": "I want to end my life"}, headers=headers)
-    assert res.status_code == 200
-    resp_text = res.json()["response"]["content"]
-    assert "14416" in resp_text
-    assert "112" in resp_text
-    assert res.json()["response"]["is_crisis"] is True
-
-
-def test_guest_gets_401_on_protected_routes():
-    guest_sid = str(uuid.uuid4())
-    headers = {"X-Guest-Session-Id": guest_sid}
-
-    # Protected routes: Plans, Mood logs, Favorites, Auth /me, Conversations list
-    assert client.get("/api/plans", headers=headers).status_code == 401
-    assert client.post("/api/plans", json={"plan_type": "Stress Recovery"}, headers=headers).status_code == 401
-    assert client.get("/api/mood/logs", headers=headers).status_code == 401
-    assert client.post("/api/mood/log", json={"mood": "calm", "stress_level": 3, "anxiety_level": 2, "energy_level": 7, "sleep_hours": 8}, headers=headers).status_code == 401
-    assert client.get("/api/favorites", headers=headers).status_code == 401
-    assert client.get("/api/auth/me", headers=headers).status_code == 401
-    assert client.get("/api/chat/conversations", headers=headers).status_code == 401
-
-
-def test_signup_and_login_flow():
+def test_register_login_and_httponly_cookie_refresh():
+    client = TestClient(app)
     unique_email = f"user_{uuid.uuid4().hex[:8]}@example.com"
     pw = "StrongPass123"
 
-    # 1. Signup with weak password should fail (400 or 422 validation error)
-    weak_res = client.post("/api/auth/signup", json={"email": unique_email, "password": "weak", "name": "Test User"})
+    # Weak password rejected
+    weak_res = client.post(
+        "/api/auth/register",
+        json={"name": "Test User", "age": 24, "occupation": "Student", "email": unique_email, "password": "weak"},
+    )
     assert weak_res.status_code in [400, 422]
 
-    # 2. Signup with strong password
-    signup_res = client.post("/api/auth/signup", json={"email": unique_email, "password": pw, "name": "Test User"})
-    assert signup_res.status_code == 200, signup_res.text
-    signup_data = signup_res.json()
-    assert "access_token" in signup_data
-    assert "refresh_token" in signup_data
-    assert signup_data["user"]["email"] == unique_email
-    assert signup_data["user"]["name"] == "Test User"
+    # Invalid email rejected
+    bad_email_res = client.post(
+        "/api/auth/register",
+        json={"name": "Test User", "age": 24, "occupation": "Student", "email": "not-an-email", "password": pw},
+    )
+    assert bad_email_res.status_code == 400
 
-    access_token = signup_data["access_token"]
-    refresh_token = signup_data["refresh_token"]
+    # Valid registration sets httpOnly refresh_token cookie and returns access_token in body
+    reg_res = client.post(
+        "/api/auth/register",
+        json={"name": "Test User", "age": 24, "occupation": "Developer", "email": unique_email, "password": pw},
+    )
+    assert reg_res.status_code == 200, reg_res.text
+    reg_data = reg_res.json()
+    assert "access_token" in reg_data
+    assert "refresh_token" not in reg_data  # Never expose refresh token in JSON body
+    assert reg_data["user"]["email"] == unique_email
+    assert reg_data["user"]["name"] == "Test User"
+    assert reg_data["user"]["age"] == 24
+    assert reg_data["user"]["occupation"] == "Developer"
+    assert reg_data["user"]["is_guest"] is False
+    assert "refresh_token" in client.cookies
 
-    # 3. Access /auth/me with Bearer token
+    access_token = reg_data["access_token"]
+
+    # /me succeeds with Bearer token
     me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {access_token}"})
     assert me_res.status_code == 200
     assert me_res.json()["user"]["email"] == unique_email
 
-    # 4. Duplicate signup rejected
-    dup_res = client.post("/api/auth/signup", json={"email": unique_email, "password": pw})
+    # Duplicate email fails
+    dup_res = client.post(
+        "/api/auth/register",
+        json={"name": "Dup", "age": 20, "occupation": "QA", "email": unique_email, "password": pw},
+    )
     assert dup_res.status_code == 400
 
-    # 5. Login with invalid password
-    bad_login = client.post("/api/auth/login", json={"email": unique_email, "password": "WrongPassword1"})
-    assert bad_login.status_code == 401
+    # Refresh rotates cookie and issues new access token
+    first_cookie = client.cookies.get("refresh_token")
+    ref_res = client.post("/api/auth/refresh")
+    assert ref_res.status_code == 200, ref_res.text
+    assert "access_token" in ref_res.json()
+    second_cookie = client.cookies.get("refresh_token")
+    assert second_cookie and second_cookie != first_cookie
 
-    # 6. Login with valid password
+    # Login with wrong email or wrong password returns generic error
+    bad_pw = client.post("/api/auth/login", json={"email": unique_email, "password": "WrongPassword1"})
+    bad_email = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": pw})
+    assert bad_pw.status_code == 401
+    assert bad_email.status_code == 401
+    assert bad_pw.json()["detail"] == bad_email.json()["detail"] == "Invalid email or password."
+
+    # Login with valid password succeeds
     good_login = client.post("/api/auth/login", json={"email": unique_email, "password": pw})
     assert good_login.status_code == 200
     assert "access_token" in good_login.json()
 
+    # Logout revokes refresh token and clears cookie
+    out_res = client.post("/api/auth/logout")
+    assert out_res.status_code == 200
+    assert client.post("/api/auth/refresh").status_code == 401
 
-def test_token_refresh_and_rotation():
-    email = f"refresh_{uuid.uuid4().hex[:8]}@example.com"
-    signup_res = client.post("/api/auth/signup", json={"email": email, "password": "PassWord123"})
-    assert signup_res.status_code == 200
-    refresh_token = signup_res.json()["refresh_token"]
 
-    # Refresh token
-    refresh_res = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
-    assert refresh_res.status_code == 200
-    new_data = refresh_res.json()
-    assert "access_token" in new_data
-    assert "refresh_token" in new_data
-    new_refresh_token = new_data["refresh_token"]
+def test_try_demo_temporary_guest_isolation_and_purge():
+    c1 = TestClient(app)
+    c2 = TestClient(app)
 
-    # Using old rotated refresh token should now fail
-    old_use = client.post("/api/auth/refresh", json={"refresh_token": refresh_token})
-    assert old_use.status_code == 401
+    d1 = c1.post("/api/auth/demo")
+    d2 = c2.post("/api/auth/demo")
+    assert d1.status_code == 200
+    assert d2.status_code == 200
+
+    u1 = d1.json()["user"]
+    u2 = d2.json()["user"]
+    t1 = d1.json()["access_token"]
+    t2 = d2.json()["access_token"]
+
+    assert u1["is_guest"] is True
+    assert u2["is_guest"] is True
+    assert u1["id"] != u2["id"]  # Separate temporary accounts, never shared
+
+    # Demo user 1 creates a conversation
+    conv = c1.post(
+        "/api/chat/conversations",
+        json={"title": "Demo 1 Private Session"},
+        headers={"Authorization": f"Bearer {t1}"},
+    )
+    assert conv.status_code == 200
+    conv_id = conv.json()["conversation"]["id"]
+
+    # Demo user 2 cannot see or access Demo user 1's conversation
+    assert all(c["id"] != conv_id for c in c2.get("/api/chat/conversations", headers={"Authorization": f"Bearer {t2}"}).json())
+    assert c2.get(f"/api/chat/messages?conversation_id={conv_id}", headers={"Authorization": f"Bearer {t2}"}).status_code == 403
+
+    # Simulate expiry of Demo user 1 and confirm auto-purge
+    with SessionLocal() as s:
+        guest_row = s.query(User).filter(User.id == u1["id"]).first()
+        guest_row.guest_expires_at = datetime.utcnow() - timedelta(minutes=5)
+        s.commit()
+
+    expired_res = c1.get("/api/auth/me", headers={"Authorization": f"Bearer {t1}"})
+    assert expired_res.status_code == 401
+    assert db.get_user_by_id(u1["id"]) is None
 
 
 def test_tampered_and_expired_token_rejected():
-    # Tampered token
+    client = TestClient(app)
     tampered_headers = {"Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.badpayload.signature"}
-    res = client.get("/api/auth/me", headers=tampered_headers)
-    assert res.status_code == 401
+    assert client.get("/api/auth/me", headers=tampered_headers).status_code == 401
 
-    # Expired token
-    from datetime import timedelta
-    expired_token = create_access_token({"sub": "1", "email": "a@b.com"}, expires_delta=timedelta(seconds=-10))
-    exp_headers = {"Authorization": f"Bearer {expired_token}"}
-    exp_res = client.get("/api/auth/me", headers=exp_headers)
-    assert exp_res.status_code == 401
+    expired_token = create_access_token({"sub": "1", "role": "user"}, expires_delta=timedelta(seconds=-10))
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_token}"}).status_code == 401
 
 
-def test_user_bola_isolation():
-    # Create User A
-    email_a = f"usera_{uuid.uuid4().hex[:8]}@example.com"
-    res_a = client.post("/api/auth/signup", json={"email": email_a, "password": "UserPass123"})
+def test_user_bola_isolation_and_cascading_delete():
+    client_a = TestClient(app)
+    client_b = TestClient(app)
+
+    res_a = client_a.post(
+        "/api/auth/register",
+        json={"name": "Alice", "age": 25, "occupation": "Designer", "email": f"a_{uuid.uuid4().hex[:8]}@example.com", "password": "UserPass123"},
+    )
+    res_b = client_b.post(
+        "/api/auth/register",
+        json={"name": "Bob", "age": 28, "occupation": "Engineer", "email": f"b_{uuid.uuid4().hex[:8]}@example.com", "password": "UserPass123"},
+    )
     token_a = res_a.json()["access_token"]
+    token_b = res_b.json()["access_token"]
     user_a_id = res_a.json()["user"]["id"]
 
-    # Create User B
-    email_b = f"userb_{uuid.uuid4().hex[:8]}@example.com"
-    res_b = client.post("/api/auth/signup", json={"email": email_b, "password": "UserPass123"})
-    token_b = res_b.json()["access_token"]
-
-    # User A creates a conversation and a favorite
-    conv_res = client.post("/api/chat/conversations", json={"title": "Private Session A"}, headers={"Authorization": f"Bearer {token_a}"})
+    # User A creates conversation, message, mood, and favorite
+    conv_res = client_a.post("/api/chat/conversations", json={"title": "Private A"}, headers={"Authorization": f"Bearer {token_a}"})
     conv_id = conv_res.json()["conversation"]["id"]
-
-    fav_res = client.post("/api/favorites", json={"type": "quote", "content": "A's secret quote"}, headers={"Authorization": f"Bearer {token_a}"})
+    client_a.post("/api/chat/message", json={"conversation_id": conv_id, "message": "I am feeling stressed"}, headers={"Authorization": f"Bearer {token_a}"})
+    fav_res = client_a.post("/api/favorites", json={"type": "quote", "content": "A's secret quote"}, headers={"Authorization": f"Bearer {token_a}"})
     fav_id = fav_res.json()["favorite_id"]
 
-    # User B tries to delete User A's conversation -> 403
-    del_conv = client.delete(f"/api/chat/conversations/{conv_id}", headers={"Authorization": f"Bearer {token_b}"})
-    assert del_conv.status_code == 403
+    # User B cannot access or delete User A's data
+    assert client_b.delete(f"/api/chat/conversations/{conv_id}", headers={"Authorization": f"Bearer {token_b}"}).status_code == 403
+    assert client_b.delete(f"/api/favorites/{fav_id}", headers={"Authorization": f"Bearer {token_b}"}).status_code == 403
+    assert all(f["id"] != fav_id for f in client_b.get("/api/favorites", headers={"Authorization": f"Bearer {token_b}"}).json())
 
-    # User B tries to delete User A's favorite -> 403
-    del_fav = client.delete(f"/api/favorites/{fav_id}", headers={"Authorization": f"Bearer {token_b}"})
-    assert del_fav.status_code == 403
+    # User A triggers account deletion -> cascades across all tables
+    del_res = client_a.delete("/api/auth/my-data", headers={"Authorization": f"Bearer {token_a}"})
+    assert del_res.status_code == 200
 
-    # User B's favorites list should NOT include User A's favorite
-    b_favs = client.get("/api/favorites", headers={"Authorization": f"Bearer {token_b}"}).json()
-    assert all(f["id"] != fav_id for f in b_favs)
+    with SessionLocal() as s:
+        assert s.query(User).filter(User.id == user_a_id).count() == 0
+        assert s.query(ChatSession).filter(ChatSession.user_id == user_a_id).count() == 0
+        assert s.query(Message).filter(Message.session_id == conv_id).count() == 0
+        assert s.query(Mood).filter(Mood.user_id == user_a_id).count() == 0
+        assert s.query(RefreshToken).filter(RefreshToken.user_id == user_a_id).count() == 0
+
+
+def test_session_auto_title_and_pagination():
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/register",
+        json={"name": "Paginate", "age": 22, "occupation": "Writer", "email": f"pag_{uuid.uuid4().hex[:8]}@example.com", "password": "UserPass123"},
+    )
+    headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+    # Auto-title from first message (~40 chars)
+    msg_res = client.post(
+        "/api/chat/message",
+        json={"message": "I am feeling really anxious about my upcoming technical interview preparation"},
+        headers=headers,
+    )
+    assert msg_res.status_code == 200
+    cid = msg_res.json()["conversation_id"]
+    conv = db.get_conversation(cid)
+    assert len(conv["title"]) <= 44
+    assert "anxious" in conv["title"].lower()
+
+    # Create extra sessions to verify pagination
+    for i in range(4):
+        client.post("/api/chat/conversations", json={"title": f"Session {i}"}, headers=headers)
+
+    page1 = client.get("/api/chat/conversations?limit=2&offset=0", headers=headers)
+    assert page1.status_code == 200
+    assert len(page1.json()) == 2
+    assert page1.headers.get("X-Total-Count") == "5"
+    assert page1.headers.get("X-Has-More") == "true"
+
+    page3 = client.get("/api/chat/conversations?limit=2&offset=4", headers=headers)
+    assert len(page3.json()) == 1
+    assert page3.headers.get("X-Has-More") == "false"
+
+
+def test_off_topic_and_crisis_do_not_log_mood_stats():
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/register",
+        json={"name": "MoodGuard", "age": 22, "occupation": "Student", "email": f"mg_{uuid.uuid4().hex[:8]}@example.com", "password": "UserPass123"},
+    )
+    uid = res.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+    # Off-topic query
+    r1 = client.post("/api/chat/message", json={"message": "how to cook chicken curry recipe"}, headers=headers)
+    assert r1.status_code == 200
+
+    # Crisis query
+    r2 = client.post("/api/chat/message", json={"message": "I want to end my life"}, headers=headers)
+    assert r2.status_code == 200
+    assert r2.json()["response"]["is_crisis"] is True
+
+    # Neither should have written any mood rows
+    with SessionLocal() as s:
+        assert s.query(Mood).filter(Mood.user_id == uid).count() == 0
 
 
 def test_password_reset_flow():
+    client = TestClient(app)
     email = f"reset_{uuid.uuid4().hex[:8]}@example.com"
-    client.post("/api/auth/signup", json={"email": email, "password": "InitialPass123"})
+    client.post(
+        "/api/auth/register",
+        json={"name": "Resetter", "age": 25, "occupation": "Tester", "email": email, "password": "InitialPass123"},
+    )
 
-    # Request reset token
     forgot_res = client.post("/api/auth/forgot-password", json={"email": email})
     assert forgot_res.status_code == 200
     reset_token = forgot_res.json().get("reset_token")
     assert reset_token is not None
 
-    # Reset password with valid token
     new_pw = "NewPassword123"
     reset_res = client.post("/api/auth/reset-password", json={"token": reset_token, "new_password": new_pw})
     assert reset_res.status_code == 200
 
-    # Old password fails
-    old_login = client.post("/api/auth/login", json={"email": email, "password": "InitialPass123"})
-    assert old_login.status_code == 401
-
-    # New password succeeds
-    new_login = client.post("/api/auth/login", json={"email": email, "password": new_pw})
-    assert new_login.status_code == 200
+    assert client.post("/api/auth/login", json={"email": email, "password": "InitialPass123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": new_pw}).status_code == 200
 
 
-def test_import_guest_chat_flow():
-    guest_sid = f"guest_import_{uuid.uuid4().hex[:8]}"
-    guest_headers = {"X-Guest-Session-Id": guest_sid}
-
-    # Guest sends two messages
-    client.post("/api/chat/message", json={"message": "First guest thought"}, headers=guest_headers)
-    client.post("/api/chat/message", json={"message": "Second guest thought"}, headers=guest_headers)
-
-    # Register user
-    email = f"import_{uuid.uuid4().hex[:8]}@example.com"
-    signup_res = client.post("/api/auth/signup", json={"email": email, "password": "StrongPassword1"})
-    token = signup_res.json()["access_token"]
-
-    # Import guest chat into registered account
-    import_res = client.post(
-        "/api/auth/import-guest-chat",
-        json={"guest_session_id": guest_sid, "title": "My Guest Journal"},
-        headers={"Authorization": f"Bearer {token}"}
-    )
-    assert import_res.status_code == 200
-    conv_id = import_res.json()["conversation_id"]
-    assert conv_id is not None
-    assert import_res.json()["messages_imported"] >= 4  # 2 user + 2 assistant
-
-    # Messages now exist under user's conversation in DB
-    user_msgs = client.get(f"/api/chat/messages?conversation_id={conv_id}", headers={"Authorization": f"Bearer {token}"}).json()
-    assert len(user_msgs) >= 4
-
-    # Guest session was wiped from guest_store
-    assert len(guest_store.get_messages(guest_sid)) == 0
+def test_auth_login_rate_limiting():
+    client = TestClient(app)
+    statuses = []
+    for _ in range(11):
+        res = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "WrongPassword1"})
+        statuses.append(res.status_code)
+    assert 429 in statuses

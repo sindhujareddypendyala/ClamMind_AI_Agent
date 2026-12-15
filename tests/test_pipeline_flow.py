@@ -11,15 +11,23 @@ def client():
 
 @pytest.fixture
 def test_user(client):
-    res = client.post("/api/auth/profile", json={"name": "Kavya", "age": 24, "occupation": "Software Developer"})
-    assert res.status_code == 200
-    user = res.json()["user"]
-    return {
-        "headers": {
-            "X-Session-Token": user["session_token"],
-            "X-User-Id": str(user["id"])
+    import uuid
+    email = f"kavya_{uuid.uuid4().hex[:8]}@example.com"
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Kavya",
+            "age": 24,
+            "occupation": "Software Developer",
+            "email": email,
+            "password": "Password123",
         },
-        "user": user
+    )
+    assert res.status_code == 200
+    data = res.json()
+    return {
+        "headers": {"Authorization": f"Bearer {data['access_token']}"},
+        "user": data["user"],
     }
 
 def test_memory_recall_across_turns(client, test_user):

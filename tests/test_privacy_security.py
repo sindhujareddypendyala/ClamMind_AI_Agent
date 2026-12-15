@@ -11,14 +11,35 @@ def client():
 
 @pytest.fixture
 def test_users(client):
-    """Creates two distinct test users with session tokens."""
-    res1 = client.post("/api/auth/profile", json={"name": "Alice", "age": 25, "occupation": "Designer"})
+    """Creates two distinct test users with JWT tokens."""
+    import uuid
+    res1 = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Alice",
+            "age": 25,
+            "occupation": "Designer",
+            "email": f"alice_{uuid.uuid4().hex[:8]}@example.com",
+            "password": "Password123",
+        },
+    )
     assert res1.status_code == 200
-    user_a = res1.json()["user"]
+    d1 = res1.json()
+    user_a = {**d1["user"], "access_token": d1["access_token"]}
 
-    res2 = client.post("/api/auth/profile", json={"name": "Bob", "age": 30, "occupation": "Engineer"})
+    res2 = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Bob",
+            "age": 30,
+            "occupation": "Engineer",
+            "email": f"bob_{uuid.uuid4().hex[:8]}@example.com",
+            "password": "Password123",
+        },
+    )
     assert res2.status_code == 200
-    user_b = res2.json()["user"]
+    d2 = res2.json()
+    user_b = {**d2["user"], "access_token": d2["access_token"]}
 
     return user_a, user_b
 
@@ -33,8 +54,8 @@ def test_unauthenticated_requests_rejected(client):
 def test_user_session_isolation(client, test_users):
     """Verify that User B cannot read or tamper with User A's data."""
     user_a, user_b = test_users
-    headers_a = {"X-Session-Token": user_a["session_token"], "X-User-Id": str(user_a["id"])}
-    headers_b = {"X-Session-Token": user_b["session_token"], "X-User-Id": str(user_b["id"])}
+    headers_a = {"Authorization": f"Bearer {user_a['access_token']}"}
+    headers_b = {"Authorization": f"Bearer {user_b['access_token']}"}
 
     # User A creates a conversation
     conv_res = client.post("/api/chat/conversations", json={"title": "Alice's Secret Chat"}, headers=headers_a)
@@ -79,7 +100,7 @@ def test_user_session_isolation(client, test_users):
 def test_bola_protection_on_profile_endpoints(client, test_users):
     """Verify BOLA protection prevents User B from deleting or exporting User A's profile."""
     user_a, user_b = test_users
-    headers_b = {"X-Session-Token": user_b["session_token"], "X-User-Id": str(user_b["id"])}
+    headers_b = {"Authorization": f"Bearer {user_b['access_token']}"}
 
     # User B attempts to delete User A's profile
     attack_del = client.delete(f"/api/auth/profile/{user_a['id']}", headers=headers_b)
@@ -92,7 +113,7 @@ def test_bola_protection_on_profile_endpoints(client, test_users):
 def test_delete_my_data_endpoint(client, test_users):
     """Verify that a user can purge all their data cleanly."""
     user_a, _ = test_users
-    headers_a = {"X-Session-Token": user_a["session_token"], "X-User-Id": str(user_a["id"])}
+    headers_a = {"Authorization": f"Bearer {user_a['access_token']}"}
 
     # User A creates content
     client.post("/api/chat/conversations", json={"title": "To be purged"}, headers=headers_a)

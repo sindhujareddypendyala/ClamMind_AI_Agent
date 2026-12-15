@@ -152,13 +152,6 @@ def run_agent_pipeline(user_id=None, conversation_id=None, user_message="", gues
         except Exception as e:
             print(f"Memory agent fallback: {e}")
             memory_context = "No previous context available."
-    elif guest_session_id:
-        try:
-            from services.guest_session_manager import guest_store
-            memory_context = guest_store.get_context(guest_session_id) or "No previous context available."
-        except Exception as e:
-            print(f"Guest memory fallback: {e}")
-            memory_context = "No previous context available."
     
     # 4. Therapist Guidance (CBT Strategy)
     try:
@@ -194,9 +187,6 @@ def run_agent_pipeline(user_id=None, conversation_id=None, user_message="", gues
     try:
         if conversation_id and user_id:
             messages = db.get_conversation_messages(conversation_id)
-        elif guest_session_id:
-            from services.guest_session_manager import guest_store
-            messages = guest_store.get_messages(guest_session_id)
         if messages:
             assistant_msgs = [m for m in messages if m['role'] == 'assistant']
             if assistant_msgs:

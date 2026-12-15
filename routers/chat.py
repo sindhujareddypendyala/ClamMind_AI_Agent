@@ -1,41 +1,65 @@
-from fastapi import APIRouter, HTTPException, Query, Header, Depends, Request
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
 from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Query, Depends, Request, Response
+from pydantic import BaseModel, Field
 
 import database.db_manager as db
 from services.agent_pipeline import run_agent_pipeline
-from services.guest_session_manager import guest_store
-from utils.limiter import limiter
-from utils.auth import get_current_user_optional, get_current_user_id
+from utils.auth import get_current_user_id
+from utils.limiter import limiter, get_user_or_ip_key
 
 router = APIRouter()
+
 
 class ConversationCreateSchema(BaseModel):
     title: Optional[str] = Field(None, max_length=200)
 
+
 class ConversationRenameSchema(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
 
+
 class MessageCreateSchema(BaseModel):
-    conversation_id: Optional[int] = Field(None)
+    conversation_id: Optional[int] = Field(None, ge=1)
     message: str = Field(..., min_length=1, max_length=5000)
 
 
+def _auto_title_from_message(text: str, max_len: int = 40) -> str:
+    clean = " ".join(text.strip().split())
+    if not clean:
+        return f"Session - {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    if len(clean) <= max_len:
+        return clean
+    truncated = clean[:max_len].rsplit(" ", 1)[0]
+    if not truncated or len(truncated) < 12:
+        truncated = clean[:max_len]
+    return f"{truncated}..."
+
+
 @router.get("/conversations")
-def get_conversations(user_id: int = Depends(get_current_user_id)):
-    """List all saved conversations for the authenticated user. Guests receive 401."""
-    return db.get_conversations(user_id)
+def get_conversations(
+    response: Response,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user_id: int = Depends(get_current_user_id),
+):
+    """Paginated list of saved chat sessions scoped strictly to the authenticated user."""
+    total = db.count_conversations(user_id)
+    sessions = db.get_conversations(user_id, limit=limit, offset=offset)
+    has_more = (offset + len(sessions)) < total
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    return sessions
 
 
 @router.post("/conversations")
-def create_conversation(data: ConversationCreateSchema, user_id: int = Depends(get_current_user_id)):
-    """Create a new conversation session for the authenticated user."""
-    title = data.title
-    if not title:
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-        title = f"Session - {now_str}"
-        
+def create_conversation(
+    data: ConversationCreateSchema,
+    user_id: int = Depends(get_current_user_id),
+):
+    """Create a new chat session for the authenticated user."""
+    title = data.title.strip() if data.title and data.title.strip() else "New Chat"
     conv_id = db.create_conversation(user_id, title)
     conv = db.get_conversation(conv_id)
     return {"status": "success", "conversation": conv}
@@ -43,26 +67,30 @@ def create_conversation(data: ConversationCreateSchema, user_id: int = Depends(g
 
 @router.delete("/conversations/{id}")
 def delete_conversation(id: int, user_id: int = Depends(get_current_user_id)):
-    """Delete a conversation belonging to the authenticated user."""
+    """Delete a chat session owned by the authenticated user."""
     conv = db.get_conversation(id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conv['user_id'] != user_id:
+    if conv["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="Not authorized to delete this conversation.")
-        
+
     db.delete_conversation(id)
     return {"status": "success", "message": "Conversation deleted successfully."}
 
 
 @router.post("/conversations/{id}/rename")
-def rename_conversation(id: int, data: ConversationRenameSchema, user_id: int = Depends(get_current_user_id)):
-    """Rename a conversation owned by the authenticated user."""
+def rename_conversation(
+    id: int,
+    data: ConversationRenameSchema,
+    user_id: int = Depends(get_current_user_id),
+):
+    """Rename a chat session owned by the authenticated user."""
     conv = db.get_conversation(id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conv['user_id'] != user_id:
+    if conv["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="Not authorized to rename this conversation.")
-        
+
     if not data.title.strip():
         raise HTTPException(status_code=400, detail="Title cannot be empty")
     db.rename_conversation(id, data.title.strip())
@@ -71,132 +99,105 @@ def rename_conversation(id: int, data: ConversationRenameSchema, user_id: int = 
 
 @router.post("/conversations/{id}/pin")
 def pin_conversation(id: int, user_id: int = Depends(get_current_user_id)):
-    """Pin or unpin a conversation owned by the authenticated user."""
+    """Pin or unpin a chat session owned by the authenticated user."""
     conv = db.get_conversation(id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conv['user_id'] != user_id:
+    if conv["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="Not authorized to pin this conversation.")
-        
+
     pinned_now = db.toggle_pin_conversation(id)
     state = "pinned" if pinned_now else "unpinned"
-    return {"status": "success", "message": f"Conversation {state} successfully.", "pinned": pinned_now}
+    return {
+        "status": "success",
+        "message": f"Conversation {state} successfully.",
+        "pinned": pinned_now,
+    }
 
 
 @router.get("/messages")
 def get_messages(
-    conversation_id: Optional[int] = Query(None, alias="conversation_id"),
-    user: Dict[str, Any] = Depends(get_current_user_optional)
+    conversation_id: int = Query(..., alias="conversation_id", ge=1),
+    user_id: int = Depends(get_current_user_id),
 ):
-    """
-    Returns messages:
-    - For guests: in-memory messages from the active guest session.
-    - For registered users: persisted messages from the specified conversation.
-    """
-    if user.get("is_guest"):
-        guest_sid = user.get("guest_session_id")
-        return guest_store.get_messages(guest_sid)
-
-    if not conversation_id:
-        raise HTTPException(status_code=400, detail="conversation_id parameter is required for logged-in users.")
-
+    """Retrieve persisted messages for an authenticated user's chat session."""
     conv = db.get_conversation(conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conv['user_id'] != user['id']:
+    if conv["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="Not authorized to access this conversation.")
-        
+
     return db.get_conversation_messages(conversation_id)
 
 
 @router.post("/message")
-@limiter.limit("30/minute")
+@limiter.limit("30/minute", key_func=get_user_or_ip_key)
 def send_message(
     request: Request,
     data: MessageCreateSchema,
-    user: Dict[str, Any] = Depends(get_current_user_optional)
+    user_id: int = Depends(get_current_user_id),
 ):
     """
-    Dispatches a chat message to the Multi-Agent pipeline:
-    - Guests: Context kept in memory only; zero database writes; crisis hotline 100% accessible.
-    - Registered users: Message history, state, and auto-mood metrics persisted to SQLite.
+    Processes a chat message through the multi-agent pipeline for the authenticated user.
+    Auto-titles new sessions from the first user message (~40 chars).
+    Does NOT log mood/emotion stats for off-topic or crisis messages.
     """
     clean_msg = data.message.strip()
     if not clean_msg:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
 
-    # 1. GUEST MODE
-    if user.get("is_guest"):
-        guest_sid = user.get("guest_session_id")
-        # Save to memory store
-        guest_store.add_message(guest_sid, "user", clean_msg)
-        # Execute pipeline without DB writes
-        pipeline_res = run_agent_pipeline(
-            user_id=None,
-            conversation_id=None,
-            user_message=clean_msg,
-            guest_session_id=guest_sid
-        )
-        # Save assistant response to memory store
-        guest_store.add_message(guest_sid, "assistant", pipeline_res["content"])
-
-        return {
-            "status": "success",
-            "response": pipeline_res,
-            "guest_session_id": guest_sid
-        }
-
-    # 2. REGISTERED USER MODE
-    user_id = user["id"]
     conv_id = data.conversation_id
     if not conv_id:
-        # Create a session if not provided
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-        conv_id = db.create_conversation(user_id, f"Session - {now_str}")
+        conv_id = db.create_conversation(user_id, _auto_title_from_message(clean_msg))
     else:
         conv = db.get_conversation(conv_id)
         if not conv:
             raise HTTPException(status_code=404, detail="Conversation not found")
-        if conv['user_id'] != user_id:
+        if conv["user_id"] != user_id:
             raise HTTPException(status_code=403, detail="Not authorized to message in this conversation.")
+        existing_msgs = db.get_conversation_messages(conv_id)
+        if not existing_msgs and (
+            conv["title"].startswith("New Chat") or conv["title"].startswith("Session -")
+        ):
+            db.rename_conversation(conv_id, _auto_title_from_message(clean_msg))
 
     db.add_message(conv_id, "user", clean_msg)
-    pipeline_res = run_agent_pipeline(user_id, conv_id, clean_msg)
-    db.add_message(conv_id, "assistant", pipeline_res["content"])
-    
-    # Auto-log detected emotion and mapped wellness score in DB
-    detected_emotion = pipeline_res.get("emotion", "neutral").lower()
-    
-    norm_emotion = "neutral"
-    if detected_emotion in ["happy", "calm", "positive"]:
-        norm_emotion = "positive"
-    elif detected_emotion in ["stressed", "overwhelmed", "stress"]:
-        norm_emotion = "stress"
-    elif detected_emotion in ["anxious", "overthinking", "anxiety", "angry"]:
-        norm_emotion = "anxiety"
-    elif detected_emotion in ["sad", "lonely", "sadness"]:
-        norm_emotion = "sadness"
-    elif detected_emotion in ["burnout", "tired"]:
-        norm_emotion = "burnout"
-    elif detected_emotion in ["crisis"]:
-        norm_emotion = "crisis"
-    else:
-        norm_emotion = "neutral"
+    pipeline_res = run_agent_pipeline(user_id=user_id, conversation_id=conv_id, user_message=clean_msg)
 
-    score_mapping = {
-        "positive": 100,
-        "neutral": 70,
-        "stress": 50,
-        "anxiety": 40,
-        "sadness": 40,
-        "burnout": 30,
-        "crisis": 20
-    }
-    wellness_score = score_mapping.get(norm_emotion, 70)
-    db.log_auto_mood(user_id, conv_id, norm_emotion, wellness_score)
-    
+    is_blocked = bool(pipeline_res.get("blocked", False))
+    is_crisis = bool(pipeline_res.get("is_crisis", False))
+    is_llm_error = bool(pipeline_res.get("llm_error", False))
+
+    if is_blocked or is_crisis or is_llm_error:
+        db.add_message(conv_id, "assistant", pipeline_res["content"], emotion=None)
+    else:
+        detected_emotion = (pipeline_res.get("emotion") or "neutral").lower()
+        norm_emotion = "neutral"
+        if detected_emotion in ["happy", "calm", "positive"]:
+            norm_emotion = "positive"
+        elif detected_emotion in ["stressed", "overwhelmed", "stress"]:
+            norm_emotion = "stress"
+        elif detected_emotion in ["anxious", "overthinking", "anxiety", "angry"]:
+            norm_emotion = "anxiety"
+        elif detected_emotion in ["sad", "lonely", "sadness"]:
+            norm_emotion = "sadness"
+        elif detected_emotion in ["burnout", "tired"]:
+            norm_emotion = "burnout"
+
+        score_mapping = {
+            "positive": 100,
+            "neutral": 70,
+            "stress": 50,
+            "anxiety": 40,
+            "sadness": 40,
+            "burnout": 30,
+        }
+        wellness_score = score_mapping.get(norm_emotion, 70)
+        db.add_message(conv_id, "assistant", pipeline_res["content"], emotion=norm_emotion)
+        db.log_auto_mood(user_id, conv_id, norm_emotion, wellness_score)
+
     return {
         "status": "success",
         "response": pipeline_res,
-        "conversation_id": conv_id
+        "conversation_id": conv_id,
     }

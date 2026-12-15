@@ -9,13 +9,19 @@ def client():
 
 @pytest.fixture
 def auth_headers(client):
-    res = client.post("/api/auth/profile", json={"name": "Tester", "age": 22, "occupation": "QA"})
+    import uuid
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Tester",
+            "age": 22,
+            "occupation": "QA",
+            "email": f"tester_{uuid.uuid4().hex[:8]}@example.com",
+            "password": "Password123",
+        },
+    )
     assert res.status_code == 200
-    user = res.json()["user"]
-    return {
-        "X-Session-Token": user["session_token"],
-        "X-User-Id": str(user["id"])
-    }
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
 def test_validation_chat_message(client, auth_headers):
     # Message too short (empty)
@@ -39,20 +45,20 @@ def test_validation_mood_log(client, auth_headers):
     }, headers=auth_headers)
     assert res.status_code == 422
 
-def test_validation_voice_endpoints(client):
+def test_validation_voice_endpoints(client, auth_headers):
     # Empty audio upload
     empty_file = {"file": ("empty.wav", b"", "audio/wav")}
-    res = client.post("/api/voice/transcribe", files=empty_file)
+    res = client.post("/api/voice/transcribe", files=empty_file, headers=auth_headers)
     assert res.status_code == 400
 
     # Oversized audio upload (> 10MB)
     huge_data = b"x" * (10 * 1024 * 1024 + 1)
     huge_file = {"file": ("huge.wav", huge_data, "audio/wav")}
-    res = client.post("/api/voice/transcribe", files=huge_file)
+    res = client.post("/api/voice/transcribe", files=huge_file, headers=auth_headers)
     assert res.status_code == 413
 
     # Empty TTS text
-    res = client.post("/api/voice/tts", json={"text": ""})
+    res = client.post("/api/voice/tts", json={"text": ""}, headers=auth_headers)
     assert res.status_code == 422
 
 def test_pipeline_agent_failure_resilience():
