@@ -3,18 +3,24 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-load_dotenv()
-
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calmmind.db")
 
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+load_dotenv(os.path.join(BASE_DIR, ".env.local"), override=False)
 
-def get_database_url() -> str:
+
+def get_database_url(prefer_unpooled: bool = False) -> str:
     """
     Resolve the SQLAlchemy database URL from environment variables.
-    Supports Neon / PostgreSQL via DATABASE_URL, or falls back to local SQLite.
+    Supports Neon / PostgreSQL via DATABASE_URL (and DATABASE_URL_UNPOOLED for Alembic),
+    or falls back to local SQLite.
     """
-    db_url = os.getenv("DATABASE_URL", "").strip()
+    db_url = ""
+    if prefer_unpooled:
+        db_url = os.getenv("DATABASE_URL_UNPOOLED", "").strip()
+    if not db_url:
+        db_url = os.getenv("DATABASE_URL", "").strip()
     if db_url:
         # Neon / Render sometimes provide postgres:// instead of postgresql://
         if db_url.startswith("postgres://"):

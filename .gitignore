@@ -18,6 +18,7 @@ env/
 
 .env
 .env.local
+*.local
 .env.production
 
 # Database
@@ -111,3 +112,4 @@ frontend/dist/
 
 # Build
 .dist/
+.neon

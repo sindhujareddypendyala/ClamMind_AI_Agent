@@ -10,11 +10,13 @@ from alembic import context
 # Ensure repo root is in path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from database.session import DATABASE_URL, Base
+from database.session import get_database_url, Base
 import database.models  # noqa: F401 - register all ORM models with Base.metadata
 
+MIGRATION_DATABASE_URL = get_database_url(prefer_unpooled=True)
+
 config = context.config
-config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", MIGRATION_DATABASE_URL.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -29,7 +31,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
-        render_as_batch=DATABASE_URL.startswith("sqlite"),
+        render_as_batch=MIGRATION_DATABASE_URL.startswith("sqlite"),
     )
 
     with context.begin_transaction():
@@ -47,7 +49,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            render_as_batch=DATABASE_URL.startswith("sqlite"),
+            render_as_batch=MIGRATION_DATABASE_URL.startswith("sqlite"),
         )
 
         with context.begin_transaction():
