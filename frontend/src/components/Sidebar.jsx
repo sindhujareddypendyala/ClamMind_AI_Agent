@@ -94,6 +94,7 @@ export default function Sidebar({
       }
     } catch (err) {
       console.error('Error creating conversation:', err);
+      setListError('Could not start a new chat. Please try again.');
     }
   };
 
@@ -108,6 +109,7 @@ export default function Sidebar({
         setRefreshTrigger((prev) => prev + 1);
       } catch (err) {
         console.error('Error deleting conversation:', err);
+        setListError('Could not delete conversation.');
       }
     }
   };
@@ -119,6 +121,7 @@ export default function Sidebar({
       setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
       console.error('Error pinning conversation:', err);
+      setListError('Could not update pin status.');
     }
   };
 
@@ -137,6 +140,7 @@ export default function Sidebar({
       setRefreshTrigger((prev) => prev + 1);
     } catch (err) {
       console.error('Error renaming conversation:', err);
+      setListError('Could not rename conversation.');
     }
   };
 
@@ -411,7 +415,7 @@ export default function Sidebar({
         )}
 
         {!isEditing && (
-          <div className="absolute right-2 top-1.5 hidden group-hover:flex items-center gap-0.5 bg-wellnessBg/95 p-0.5 rounded shadow-xs">
+          <div className="absolute right-2 top-1.5 flex md:hidden md:group-hover:flex items-center gap-0.5 bg-wellnessBg/95 p-0.5 rounded shadow-xs">
             <button
               onClick={(e) => handlePin(conv.id, e)}
               className={`p-0.5 rounded hover:bg-lightGreen/80 ${

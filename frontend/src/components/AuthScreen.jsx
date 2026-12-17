@@ -246,7 +246,7 @@ export default function AuthScreen() {
               {wakingNotice && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
                   <Loader2 size={14} className="animate-spin shrink-0" />
-                  <span>Server is waking up on Render, please wait a few seconds...</span>
+                  <span>Server is waking up, please wait a moment...</span>
                 </div>
               )}
 

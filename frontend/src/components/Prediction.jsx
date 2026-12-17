@@ -3,6 +3,8 @@ import { motion } from 'framer-motion';
 import { 
   Sparkles, Star, AlertCircle, Calendar, ShieldAlert, Loader2, Award, HeartHandshake
 } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { moodAPI, favoritesAPI } from '../services/api';
 
 export default function Prediction({ user }) {
@@ -10,7 +12,8 @@ export default function Prediction({ user }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [error, setError] = useState(null);
+  const [emptyNotice, setEmptyNotice] = useState(null);
+  const [fetchError, setFetchError] = useState(null);
 
   useEffect(() => {
     runAnalysis();
@@ -18,7 +21,8 @@ export default function Prediction({ user }) {
 
   const runAnalysis = async () => {
     setLoading(true);
-    setError(null);
+    setEmptyNotice(null);
+    setFetchError(null);
     setSaved(false);
     
     try {
@@ -26,12 +30,12 @@ export default function Prediction({ user }) {
       if (data.success) {
         setResult(data);
       } else {
-        setError(data.message || 'No prediction available for the selected range.');
+        setEmptyNotice(data.message || 'No prediction available for the selected range.');
         setResult(null);
       }
     } catch (err) {
       console.error(err);
-      setError('Could not complete mood analysis. Please make sure you have logged enough mood entries.');
+      setFetchError('Could not load mood prediction right now. Please try again.');
       setResult(null);
     } finally {
       setLoading(false);
@@ -46,9 +50,9 @@ export default function Prediction({ user }) {
     try {
       await favoritesAPI.addFavorite('exercise', summary);
       setSaved(true);
-      alert('Saved insights report to your favorites! ⭐');
     } catch (err) {
       console.error('Error saving prediction summary:', err);
+      setFetchError('Could not save summary to favorites. Please try again.');
     }
   };
 
@@ -105,12 +109,23 @@ export default function Prediction({ user }) {
           <Loader2 className="animate-spin text-primaryGreen" size={32} />
           <p className="text-xs">Running model regressions & calculating insights...</p>
         </div>
-      ) : error ? (
+      ) : fetchError ? (
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-6 text-center max-w-md mx-auto space-y-3">
+          <AlertCircle className="mx-auto text-red-500" size={32} />
+          <p className="text-xs text-red-700 font-medium">{fetchError}</p>
+          <button
+            onClick={runAnalysis}
+            className="px-4 py-2 rounded-xl bg-primaryGreen text-white text-xs font-semibold hover:bg-darkGreen"
+          >
+            Retry
+          </button>
+        </div>
+      ) : emptyNotice ? (
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center max-w-md mx-auto space-y-4">
           <AlertCircle className="mx-auto text-amber-500" size={36} />
           <h4 className="text-base font-semibold text-amber-800">Needs More Log Data</h4>
           <p className="text-xs text-amber-700 leading-relaxed">
-            {error}
+            {emptyNotice}
           </p>
           <div className="pt-2">
             <span className="text-xs font-semibold text-gray-500 uppercase block mb-1">Tip</span>
@@ -192,9 +207,9 @@ export default function Prediction({ user }) {
               </button>
             </div>
 
-            <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">
-              {result.analysis}
-            </p>
+            <div className="text-sm text-gray-700 leading-relaxed space-y-2 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{result.analysis}</ReactMarkdown>
+            </div>
           </div>
         </div>
       ) : null}

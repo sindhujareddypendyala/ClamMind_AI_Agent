@@ -11,10 +11,12 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from utils.limiter import limiter
 from utils.security import validate_jwt_config
 import utils.logging_config  # noqa: F401 - initialize structured metadata logging
+from database.session import validate_database_config
 from database.db_manager import init_db, purge_expired_guest_users
 from routers import auth, chat, mood, plans, favorites, voice
 
-# Fail fast in production if JWT_SECRET is missing or weak
+# Fail fast in production if DATABASE_URL or JWT_SECRET is missing/weak
+validate_database_config()
 validate_jwt_config()
 
 app = FastAPI(

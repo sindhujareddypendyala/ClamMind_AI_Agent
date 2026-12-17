@@ -204,7 +204,7 @@ npm run dev
 | Variable | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `GROQ_API_KEY` | **Yes** | — | Groq Cloud API key for Llama 3.1 inference |
-| `GROQ_MODEL` | No | `llama-3.1-8b-instant` | Groq model identifier |
+| `GROQ_MODEL` | No | `openai/gpt-oss-20b` | Groq model identifier (with automatic fallback) |
 | `DATABASE_URL` | Prod: **Yes** | Local SQLite | PostgreSQL connection URL (Neon) or SQLite URL |
 | `JWT_SECRET` | Prod: **Yes** | Random ephemeral in dev | Cryptographic secret (`>= 32` chars); required in production |
 | `JWT_ALGORITHM` | No | `HS256` | JWT signing algorithm |
@@ -222,3 +222,13 @@ All tests run with `pytest` using mocked Groq HTTP responses:
 ```bash
 pytest -v
 ```
+
+---
+
+## 🛠️ Troubleshooting
+
+### Neon `channel_binding=require` SSL Errors
+Some older `libpq` / OpenSSL builds fail TLS handshakes when Neon connection strings include `channel_binding=require`. At startup (and during Alembic migrations), CalmMind AI automatically detects SSL/channel-binding connection failures, strips `channel_binding`, and retries while keeping `sslmode=require`. If you still encounter SSL issues on a host, remove `&channel_binding=require` from your `DATABASE_URL` while keeping `?sslmode=require`.
+
+### Production Startup Failure (`DATABASE_URL` / `JWT_SECRET`)
+When `ENVIRONMENT=production`, the FastAPI app fails fast at startup if `DATABASE_URL` is unset or `JWT_SECRET` is missing/under 32 characters.

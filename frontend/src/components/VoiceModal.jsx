@@ -51,7 +51,7 @@ function bufferToWav(buffer, sampleRate) {
   return new Blob([bufferArr], { type: 'audio/wav' });
 }
 
-export default function VoiceModal({ isOpen, onClose, onTranscriptionComplete }) {
+export default function VoiceModal({ isOpen, onClose, onTranscriptionComplete, onTranscript }) {
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [error, setError] = useState(null);
@@ -188,7 +188,8 @@ export default function VoiceModal({ isOpen, onClose, onTranscriptionComplete })
       if (data.status === 'success') {
         // Enforce inserting into input bar without auto-sending
         if (data.transcript && !data.transcript.startsWith("Could not process audio") && !data.transcript.startsWith("Speech was unclear")) {
-          onTranscriptionComplete(data.transcript);
+          const cb = onTranscriptionComplete || onTranscript;
+          if (cb) cb(data.transcript);
           onClose();
         } else {
           setError(data.transcript || 'Speech recognition failed.');

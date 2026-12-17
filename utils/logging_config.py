@@ -52,3 +52,20 @@ def log_llm_event(
         llm_logger.warning(json.dumps(payload))
     else:
         llm_logger.info(json.dumps(payload))
+
+
+def log_intake_event(
+    user_id: Optional[int],
+    stage: str,
+    filled_fields: list[str],
+    parse_ok: bool,
+):
+    """Logs intake metadata only (stage and filled field names). Never logs message text or fact values."""
+    payload = {
+        "event": "intake",
+        "user_id": user_id,
+        "stage": stage,
+        "filled_fields": sorted(filled_fields),
+        "parse_ok": bool(parse_ok),
+    }
+    app_logger.info(json.dumps(payload))

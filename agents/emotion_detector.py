@@ -15,7 +15,7 @@ def detect_emotion(user_message: str, user_id: Optional[int] = None) -> str:
         return "stressed"
     if any(k in msg_lower for k in ["anxious", "anxiety", "panic", "overthink", "overthinking", "nervous", "worry", "worried"]):
         return "anxious"
-    if any(k in msg_lower for k in ["sad", "depressed", "down", "crying", "heartbroken", "hopeless", "unhappy"]):
+    if any(k in msg_lower for k in ["sad", "depressed", "down", "crying", "heartbroken", "hopeless", "unhappy", "feel low", "feeling low", "empty"]):
         return "sad"
     if any(k in msg_lower for k in ["tired", "exhausted", "drained", "fatigue", "insomnia", "burnout", "sleep"]):
         return "tired"

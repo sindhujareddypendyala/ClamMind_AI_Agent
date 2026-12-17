@@ -657,6 +657,88 @@ def save_conversation_state(
         db.commit()
 
 
+def get_intake_state(conversation_id: Optional[int]) -> Dict[str, Any]:
+    """Loads persisted structured intake facts and stage for a session."""
+    empty = {
+        "cause": None,
+        "duration": None,
+        "intensity": None,
+        "impact": None,
+        "tried": None,
+        "stage": "listen",
+        "questions_asked": 0,
+    }
+    if not conversation_id:
+        return empty
+    with SessionLocal() as db:
+        row = (
+            db.query(ConversationState)
+            .filter(ConversationState.session_id == conversation_id)
+            .first()
+        )
+        if not row:
+            return empty
+        return {
+            "cause": row.intake_cause,
+            "duration": row.intake_duration,
+            "intensity": row.intake_intensity,
+            "impact": row.intake_impact,
+            "tried": row.intake_tried,
+            "stage": row.intake_stage or "listen",
+            "questions_asked": int(row.questions_asked or 0),
+        }
+
+
+def save_intake_state(conversation_id: int, intake_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Persists merged intake facts into conversation_states.
+    NEVER overwrites an already-known non-null fact with null.
+    """
+    if not conversation_id:
+        return intake_data
+
+    with SessionLocal() as db:
+        row = (
+            db.query(ConversationState)
+            .filter(ConversationState.session_id == conversation_id)
+            .first()
+        )
+        if not row:
+            row = ConversationState(session_id=conversation_id)
+            db.add(row)
+
+        if intake_data.get("cause") is not None:
+            row.intake_cause = str(intake_data["cause"])[:250]
+            row.current_topic = str(intake_data["cause"])[:150]
+        if intake_data.get("duration") is not None:
+            row.intake_duration = str(intake_data["duration"])[:120]
+        if intake_data.get("intensity") is not None:
+            row.intake_intensity = int(intake_data["intensity"])
+        if intake_data.get("impact") is not None:
+            row.intake_impact = str(intake_data["impact"])[:250]
+        if intake_data.get("tried") is not None:
+            row.intake_tried = str(intake_data["tried"])[:250]
+        if intake_data.get("emotion"):
+            row.current_emotion = str(intake_data["emotion"])[:50]
+        if intake_data.get("stage"):
+            row.intake_stage = str(intake_data["stage"])[:20]
+        if intake_data.get("questions_asked") is not None:
+            row.questions_asked = int(intake_data["questions_asked"])
+        row.updated_at = datetime.utcnow()
+
+        db.commit()
+        db.refresh(row)
+        return {
+            "cause": row.intake_cause,
+            "duration": row.intake_duration,
+            "intensity": row.intake_intensity,
+            "impact": row.intake_impact,
+            "tried": row.intake_tried,
+            "stage": row.intake_stage,
+            "questions_asked": int(row.questions_asked or 0),
+        }
+
+
 def import_guest_messages_to_conversation(user_id: int, guest_messages: list, title: str = None) -> Optional[int]:
     if not guest_messages:
         return None

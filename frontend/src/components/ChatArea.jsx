@@ -35,6 +35,7 @@ export default function ChatArea({
   const [playingMessageId, setPlayingMessageId] = useState(null);
   const [favorites, setFavorites] = useState([]);
   const [latestRecommendation, setLatestRecommendation] = useState(null);
+  const [latestStage, setLatestStage] = useState(null);
   const [crisisActive, setCrisisActive] = useState(false);
   const [openingPlan, setOpeningPlan] = useState(false);
 
@@ -45,6 +46,7 @@ export default function ChatArea({
   // Load persisted messages when active conversation changes
   useEffect(() => {
     setLatestRecommendation(null);
+    setLatestStage(null);
     setCrisisActive(false);
     setFetchError('');
     if (currentConversationId) {
@@ -137,6 +139,7 @@ export default function ChatArea({
     setInputText('');
     setSending(true);
     setLatestRecommendation(null);
+    setLatestStage(null);
 
     const userMsg = {
       id: Date.now(),
@@ -160,8 +163,13 @@ export default function ChatArea({
         setCrisisActive(true);
       }
 
-      // Only show recommendation buttons for genuine wellbeing responses (not blocked, crisis, or llm_error)
+      const stage = resObj.stage || data.stage || null;
       if (!resObj.blocked && !resObj.is_crisis && !resObj.llm_error) {
+        setLatestStage(stage);
+      }
+
+      // Only show CalmMind Recommended Support buttons when API response says stage == "support"
+      if (stage === 'support' && !resObj.blocked && !resObj.is_crisis && !resObj.llm_error && (resObj.exercises || resObj.plan)) {
         setLatestRecommendation({
           emotion: resObj.emotion,
           exercises: resObj.exercises,
@@ -287,7 +295,7 @@ export default function ChatArea({
     const lower = exerciseName.toLowerCase();
     if (lower.includes('pmr') || lower.includes('muscle')) {
       sessionStorage.setItem('active_exercise_tab', 'pmr');
-    } else if (lower.includes('gratitude')) {
+    } else if (lower.includes('gratitude') || lower.includes('confidence')) {
       sessionStorage.setItem('active_exercise_tab', 'gratitude');
     } else if (lower.includes('grounding') || lower.includes('body')) {
       sessionStorage.setItem('active_exercise_tab', 'bodyscan');
@@ -625,7 +633,22 @@ export default function ChatArea({
           </div>
         )}
 
-        {latestRecommendation && !sending && (
+        {latestStage === 'listen' && !sending && (
+          <div className="max-w-3xl mx-auto mt-3 flex flex-wrap gap-2">
+            {['Work / Studies', 'Relationships', 'Health', 'Something else'].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => handleSend(chip)}
+                className="px-3.5 py-1.5 rounded-full border border-borderGreen/70 bg-wellnessBg text-xs font-medium text-darkGreen hover:bg-lightGreen hover:border-primaryGreen transition-all shadow-xs"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {latestRecommendation && latestStage === 'support' && !sending && (
           <div className="max-w-3xl mx-auto mt-4 p-5 rounded-2xl bg-lightGreen/30 border border-borderGreen/40 space-y-3">
             <p className="text-xs font-bold text-accentGreen uppercase tracking-wider flex items-center gap-1.5 select-none">
               <Sparkles size={12} className="text-primaryGreen" /> CalmMind Recommended Support
@@ -705,7 +728,7 @@ export default function ChatArea({
         <VoiceModal
           isOpen={isVoiceOpen}
           onClose={() => setIsVoiceOpen(false)}
-          onTranscript={handleTranscription}
+          onTranscriptionComplete={handleTranscription}
         />
       )}
     </div>

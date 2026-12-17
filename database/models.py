@@ -230,6 +230,13 @@ class ConversationState(Base):
     current_topic = Column(String(150), nullable=True)
     current_emotion = Column(String(50), nullable=True)
     conversation_stage = Column(Integer, default=1, nullable=False)
+    intake_cause = Column(String(250), nullable=True)
+    intake_duration = Column(String(120), nullable=True)
+    intake_intensity = Column(Integer, nullable=True)
+    intake_impact = Column(String(250), nullable=True)
+    intake_tried = Column(String(250), nullable=True)
+    intake_stage = Column(String(20), default="listen", nullable=False)
+    questions_asked = Column(Integer, default=0, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     session = relationship("ChatSession", back_populates="state")
@@ -241,6 +248,13 @@ class ConversationState(Base):
             "current_topic": self.current_topic,
             "current_emotion": self.current_emotion,
             "conversation_stage": self.conversation_stage,
+            "intake_cause": self.intake_cause,
+            "intake_duration": self.intake_duration,
+            "intake_intensity": self.intake_intensity,
+            "intake_impact": self.intake_impact,
+            "intake_tried": self.intake_tried,
+            "intake_stage": self.intake_stage,
+            "questions_asked": self.questions_asked,
             "updated_at": _fmt_dt(self.updated_at),
         }
 

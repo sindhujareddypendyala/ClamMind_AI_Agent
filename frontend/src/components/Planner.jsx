@@ -10,6 +10,7 @@ export default function Planner({ user, setRefreshTrigger }) {
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [highlightTitle, setHighlightTitle] = useState('');
   const [generating, setGenerating] = useState(false);
   const [showQuestionnaire, setShowQuestionnaire] = useState(false);
@@ -83,6 +84,7 @@ export default function Planner({ user, setRefreshTrigger }) {
   const handleGenerate = async (e) => {
     e.preventDefault();
     setGenerating(true);
+    setActionError('');
     try {
       const payload = {
         goal,
@@ -101,6 +103,7 @@ export default function Planner({ user, setRefreshTrigger }) {
       }
     } catch (err) {
       console.error('Error generating personalized plan:', err);
+      setActionError('Could not generate plan right now. Please try again.');
     } finally {
       setGenerating(false);
     }
@@ -133,10 +136,12 @@ export default function Planner({ user, setRefreshTrigger }) {
     }));
 
     try {
+      setActionError('');
       await plansAPI.updatePlan(planId, updatedTasks);
       if (setRefreshTrigger) setRefreshTrigger(prev => prev + 1);
     } catch (err) {
       console.error('Error saving plan checkbox:', err);
+      setActionError('Could not update task progress. Please try again.');
       fetchPlans();
     }
   };
@@ -144,11 +149,13 @@ export default function Planner({ user, setRefreshTrigger }) {
   const handleDelete = async (planId) => {
     if (window.confirm('Delete this wellness plan?')) {
       try {
+        setActionError('');
         await plansAPI.deletePlan(planId);
         setPlans(prev => prev.filter(p => p.id !== planId));
         if (setRefreshTrigger) setRefreshTrigger(prev => prev + 1);
       } catch (err) {
         console.error('Error deleting plan:', err);
+        setActionError('Could not delete plan. Please try again.');
       }
     }
   };
@@ -222,6 +229,15 @@ export default function Planner({ user, setRefreshTrigger }) {
           </button>
         )}
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError('')} className="underline font-semibold">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Questionnaire overlay or side pane */}

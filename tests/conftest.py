@@ -9,7 +9,13 @@ _TEST_DB_PATH = os.path.join(
 )
 os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_PATH}"
 
+from database.session import Base, engine  # noqa: E402
+import database.models  # noqa: E402, F401
 from utils.limiter import limiter  # noqa: E402
+
+# Ensure test SQLite DB always reflects current SQLAlchemy schema
+Base.metadata.drop_all(bind=engine)
+Base.metadata.create_all(bind=engine)
 
 
 @pytest.fixture(autouse=True)

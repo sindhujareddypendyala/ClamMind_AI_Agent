@@ -176,6 +176,8 @@ async def send_message(
         return {
             "status": "error",
             "response": pipeline_res,
+            "stage": pipeline_res.get("stage"),
+            "known_facts": pipeline_res.get("known_facts"),
             "conversation_id": conv_id,
         }
 
@@ -210,5 +212,7 @@ async def send_message(
     return {
         "status": "success",
         "response": pipeline_res,
+        "stage": pipeline_res.get("stage"),
+        "known_facts": pipeline_res.get("known_facts"),
         "conversation_id": conv_id,
     }

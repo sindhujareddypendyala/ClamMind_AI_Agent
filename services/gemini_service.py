@@ -3,12 +3,21 @@ import os
 import time
 import requests
 from typing import List, Dict, Optional, Any
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from groq import Groq
 
 from utils.logging_config import log_llm_event
 
-load_dotenv()
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _env_file in (".env", ".env.local"):
+    _env_path = os.path.join(BASE_DIR, _env_file)
+    if os.path.exists(_env_path):
+        for _k, _v in dotenv_values(_env_path).items():
+            if _v and not os.environ.get(_k):
+                os.environ[_k] = _v
+
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+FALLBACK_GROQ_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
 
 client = None
 
@@ -62,63 +71,91 @@ def call_groq_chat(
         if "json" not in formatted_messages[0]["content"].lower():
             formatted_messages[0]["content"] += "\nRespond strictly in valid JSON format."
 
-    model_name = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
-    payload: Dict[str, Any] = {
-        "model": model_name,
-        "temperature": temperature,
-        "messages": formatted_messages,
-    }
-    if max_tokens:
-        payload["max_tokens"] = max_tokens
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
+    primary_model = os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+    candidate_models = []
+    for m in [primary_model] + FALLBACK_GROQ_MODELS:
+        if m and m not in candidate_models:
+            candidate_models.append(m)
 
     last_error_type = "unknown_error"
+    last_model = primary_model
     overall_start = time.perf_counter()
 
-    # Try once + retry once with backoff on 429 / timeout / transient 5xx
-    for attempt in range(2):
-        try:
-            response = requests.post(url, headers=headers, json=payload, timeout=20)
-            elapsed_ms = (time.perf_counter() - overall_start) * 1000.0
+    for model_name in candidate_models:
+        last_model = model_name
+        is_reasoning = any(tag in model_name.lower() for tag in ("gpt-oss", "qwen3"))
+        payload: Dict[str, Any] = {
+            "model": model_name,
+            "temperature": temperature,
+            "messages": formatted_messages,
+        }
+        if is_reasoning:
+            payload["reasoning_effort"] = "low"
+        if max_tokens:
+            payload["max_tokens"] = max(max_tokens, 512) if is_reasoning else max_tokens
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
 
-            if response.status_code == 200:
-                data = response.json()
-                content = data["choices"][0]["message"]["content"]
-                log_llm_event(
-                    agent=agent_name,
-                    user_id=user_id,
-                    latency_ms=elapsed_ms,
-                    status="ok",
-                    model=model_name,
-                )
-                return {"ok": True, "content": content, "model": model_name}
+        # Try once + retry once with backoff on 429 / timeout / transient 5xx
+        switch_model = False
+        for attempt in range(2):
+            try:
+                response = requests.post(url, headers=headers, json=payload, timeout=20)
+                elapsed_ms = (time.perf_counter() - overall_start) * 1000.0
 
-            if response.status_code == 429:
-                last_error_type = "rate_limit_429"
+                if response.status_code == 200:
+                    data = response.json()
+                    content = data["choices"][0]["message"]["content"]
+                    log_llm_event(
+                        agent=agent_name,
+                        user_id=user_id,
+                        latency_ms=elapsed_ms,
+                        status="ok",
+                        model=model_name,
+                    )
+                    return {"ok": True, "content": content, "model": model_name}
+
+                if response.status_code == 404:
+                    last_error_type = "model_not_found_404"
+                    switch_model = True
+                    break
+
+                if response.status_code == 400:
+                    err_text = (response.text or "").lower()
+                    if "model" in err_text or "decommissioned" in err_text:
+                        last_error_type = "model_unavailable_400"
+                        switch_model = True
+                        break
+
+                if response.status_code == 429:
+                    last_error_type = "rate_limit_429"
+                    if attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    switch_model = True
+                    break
+
+                if response.status_code in (500, 502, 503, 504):
+                    last_error_type = f"http_{response.status_code}"
+                    if attempt == 0:
+                        time.sleep(0.5)
+                        continue
+                    break
+
+                last_error_type = f"http_{response.status_code}"
+                break
+
+            except requests.Timeout:
+                last_error_type = "timeout"
                 if attempt == 0:
                     time.sleep(1.0)
                     continue
                 break
-
-            if response.status_code in (500, 502, 503, 504):
-                last_error_type = f"http_{response.status_code}"
-                if attempt == 0:
-                    time.sleep(0.5)
-                    continue
+            except Exception as e:
+                last_error_type = type(e).__name__
                 break
 
-            last_error_type = f"http_{response.status_code}"
-            break
-
-        except requests.Timeout:
-            last_error_type = "timeout"
-            if attempt == 0:
-                time.sleep(1.0)
-                continue
-            break
-        except Exception as e:
-            last_error_type = type(e).__name__
+        if not switch_model:
             break
 
     elapsed_ms = (time.perf_counter() - overall_start) * 1000.0
@@ -127,7 +164,7 @@ def call_groq_chat(
         user_id=user_id,
         latency_ms=elapsed_ms,
         status="error",
-        model=model_name,
+        model=last_model,
         error_type=last_error_type,
     )
     return {"ok": False, "content": "", "error_type": last_error_type}

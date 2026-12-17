@@ -10,7 +10,7 @@ from alembic import context
 # Ensure repo root is in path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from database.session import get_database_url, Base
+from database.session import get_database_url, create_resilient_engine, Base
 import database.models  # noqa: F401 - register all ORM models with Base.metadata
 
 MIGRATION_DATABASE_URL = get_database_url(prefer_unpooled=True)
@@ -39,11 +39,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_resilient_engine(MIGRATION_DATABASE_URL, null_pool=True)
 
     with connectable.connect() as connection:
         context.configure(

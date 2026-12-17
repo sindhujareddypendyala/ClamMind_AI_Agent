@@ -79,24 +79,34 @@ export default function MoodTracker({ user, setActivePage }) {
   };
 
   const getChartData = () => {
-    return logs.map(log => {
-      let dateLabel = '';
-      try {
-        const clean = log.created_at.split(' ')[0];
-        const dateObj = new Date(clean);
-        dateLabel = dateObj.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-      } catch {
-        dateLabel = log.created_at;
-      }
-      
-      return {
-        date: dateLabel,
-        Stress: log.stress_level,
-        Anxiety: log.anxiety_level,
-        Energy: log.energy_level,
-        Sleep: log.sleep_hours
-      };
-    });
+    return logs
+      .filter(
+        (log) =>
+          log.stress_level > 0 ||
+          log.anxiety_level > 0 ||
+          log.energy_level > 0 ||
+          log.sleep_hours > 0
+      )
+      .map((log) => {
+        let dateLabel = '';
+        try {
+          const clean = (log.created_at || '').split(' ')[0].split('T')[0];
+          const dateObj = new Date(clean);
+          dateLabel = !isNaN(dateObj.getTime())
+            ? dateObj.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+            : log.created_at;
+        } catch {
+          dateLabel = log.created_at;
+        }
+
+        return {
+          date: dateLabel,
+          Stress: log.stress_level,
+          Anxiety: log.anxiety_level,
+          Energy: log.energy_level,
+          Sleep: log.sleep_hours,
+        };
+      });
   };
 
   const getTrendIcon = (trend) => {
@@ -416,52 +426,69 @@ export default function MoodTracker({ user, setActivePage }) {
                     Retry
                   </button>
                 </div>
-              ) : logs.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  {trendTab === 'daily' && analytics?.daily_trends ? (
-                    <LineChart data={analytics.daily_trends} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-                      <XAxis dataKey="date" stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <YAxis domain={[0, 100]} stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
-                      <Line type="monotone" dataKey="score" stroke="#2E8B57" strokeWidth={2.5} name="Wellness Score" dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                    </LineChart>
-                  ) : trendTab === 'weekly' && analytics?.weekly_trends ? (
-                    <LineChart data={analytics.weekly_trends} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-                      <XAxis dataKey="week" stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <YAxis domain={[0, 100]} stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
-                      <Line type="monotone" dataKey="score" stroke="#6B8E23" strokeWidth={2.5} name="Wellness Score" dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                    </LineChart>
-                  ) : trendTab === 'monthly' && analytics?.monthly_trends ? (
-                    <LineChart data={analytics.monthly_trends} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-                      <XAxis dataKey="month" stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <YAxis domain={[0, 100]} stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
-                      <Line type="monotone" dataKey="score" stroke="#8B5CF6" strokeWidth={2.5} name="Wellness Score" dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                    </LineChart>
-                  ) : (
-                    <LineChart data={getChartData()} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-                      <XAxis dataKey="date" stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <YAxis stroke="#94A3B8" style={{ fontSize: '11px' }} />
-                      <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
-                      <Legend style={{ fontSize: '12px' }} />
-                      <Line type="monotone" dataKey="Stress" stroke="#EF4444" strokeWidth={2} dot={{ r: 3 }} />
-                      <Line type="monotone" dataKey="Anxiety" stroke="#3B82F6" strokeWidth={2} dot={{ r: 3 }} />
-                      <Line type="monotone" dataKey="Sleep" stroke="#8B5CF6" strokeWidth={2} dot={{ r: 3 }} />
-                      <Line type="monotone" dataKey="Energy" stroke="#F59E0B" strokeWidth={2} dot={{ r: 3 }} />
-                    </LineChart>
-                  )}
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2 italic">
-                  <Calendar size={32} />
-                  <p className="text-xs">No logs entered yet. Log your first check-in to activate trends!</p>
-                </div>
-              )}
+              ) : (() => {
+                const manualData = getChartData();
+                const hasDataForTab =
+                  (trendTab === 'daily' && (analytics?.daily_trends?.length || 0) > 0) ||
+                  (trendTab === 'weekly' && (analytics?.weekly_trends?.length || 0) > 0) ||
+                  (trendTab === 'monthly' && (analytics?.monthly_trends?.length || 0) > 0) ||
+                  (trendTab === 'manual' && manualData.length > 0);
+
+                if (!hasDataForTab) {
+                  return (
+                    <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2 italic text-center px-4">
+                      <Calendar size={32} />
+                      <p className="text-xs">
+                        {trendTab === 'manual'
+                          ? 'No manual check-ins logged yet. Record a daily check-in to plot Stress, Anxiety, Sleep & Energy!'
+                          : 'No logs entered yet. Log your first check-in or chat to activate trends!'}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <ResponsiveContainer width="100%" height="100%">
+                    {trendTab === 'daily' ? (
+                      <LineChart data={analytics.daily_trends} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
+                        <XAxis dataKey="date" stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <YAxis domain={[0, 100]} stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
+                        <Line type="monotone" dataKey="score" stroke="#2E8B57" strokeWidth={2.5} name="Wellness Score" dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                      </LineChart>
+                    ) : trendTab === 'weekly' ? (
+                      <LineChart data={analytics.weekly_trends} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
+                        <XAxis dataKey="week" stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <YAxis domain={[0, 100]} stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
+                        <Line type="monotone" dataKey="score" stroke="#6B8E23" strokeWidth={2.5} name="Wellness Score" dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                      </LineChart>
+                    ) : trendTab === 'monthly' ? (
+                      <LineChart data={analytics.monthly_trends} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
+                        <XAxis dataKey="month" stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <YAxis domain={[0, 100]} stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
+                        <Line type="monotone" dataKey="score" stroke="#8B5CF6" strokeWidth={2.5} name="Wellness Score" dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                      </LineChart>
+                    ) : (
+                      <LineChart data={manualData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
+                        <XAxis dataKey="date" stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <YAxis stroke="#94A3B8" style={{ fontSize: '11px' }} />
+                        <Tooltip contentStyle={{ background: '#FFFFFF', borderRadius: '12px', border: '1px solid #DDE5D0' }} />
+                        <Legend style={{ fontSize: '12px' }} />
+                        <Line type="monotone" dataKey="Stress" stroke="#EF4444" strokeWidth={2} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="Anxiety" stroke="#3B82F6" strokeWidth={2} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="Sleep" stroke="#8B5CF6" strokeWidth={2} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="Energy" stroke="#F59E0B" strokeWidth={2} dot={{ r: 3 }} />
+                      </LineChart>
+                    )}
+                  </ResponsiveContainer>
+                );
+              })()}
             </div>
           </div>
 
@@ -501,7 +528,7 @@ export default function MoodTracker({ user, setActivePage }) {
                   <div className="absolute flex flex-col items-center justify-center">
                     <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">Top Emotion</span>
                     <span className="text-sm font-serif font-bold text-darkGreen mt-0.5">
-                      {emotionData.sort((a,b) => b.value - a.value)[0]?.name}
+                      {[...emotionData].sort((a,b) => b.value - a.value)[0]?.name}
                     </span>
                   </div>
                 )}

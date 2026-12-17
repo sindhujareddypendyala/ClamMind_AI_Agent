@@ -104,3 +104,52 @@ def test_domain_guard_off_topic_redirect():
         is_allowed, redirect_msg = check_domain(query)
         assert is_allowed is False
         assert redirect_msg == expected_redirect
+
+
+def test_database_url_fails_fast_in_production(monkeypatch):
+    """Fail fast at startup when ENVIRONMENT=production and DATABASE_URL is missing."""
+    from database.session import validate_database_config
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        validate_database_config()
+
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///local_check.db")
+    assert validate_database_config() == "sqlite:///local_check.db"
+
+
+def test_channel_binding_stripped_on_ssl_error(monkeypatch):
+    """If channel_binding=require triggers an SSL/channel-binding error, strip it and keep sslmode=require."""
+    from unittest.mock import MagicMock
+    from sqlalchemy.exc import OperationalError
+    import database.session as db_session
+
+    sample_url = "postgresql://user:placeholder@ep-host.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+    stripped = db_session.strip_channel_binding(sample_url)
+    assert "channel_binding" not in stripped
+    assert "sslmode=require" in stripped
+
+    created_urls = []
+
+    def fake_build_engine(url, null_pool=False):
+        created_urls.append(url)
+        eng = MagicMock()
+        if "channel_binding=" in url:
+            cm = MagicMock()
+            cm.__enter__.side_effect = OperationalError("SELECT 1", {}, Exception("channel_binding SCRAM SSL error"))
+            eng.connect.return_value = cm
+        else:
+            cm = MagicMock()
+            cm.__enter__.return_value = MagicMock()
+            cm.__exit__.return_value = False
+            eng.connect.return_value = cm
+        return eng
+
+    monkeypatch.setattr(db_session, "_build_engine", fake_build_engine)
+    db_session.create_resilient_engine(sample_url)
+
+    assert len(created_urls) == 2
+    assert "channel_binding=require" in created_urls[0]
+    assert "channel_binding" not in created_urls[1]
+    assert "sslmode=require" in created_urls[1]
